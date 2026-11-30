@@ -74,7 +74,7 @@ get_export_path() {
 # For one user: read .zshrc, get cert paths from exports, validate each PEM. Skips if no .zshrc or no exports.
 validate_user_config() {
     local zshrc="$1" home="$2" label="${3:-$zshrc}"
-    local node_path pip_path
+    local node_path pip_path conan_path
 
     if [ ! -f "$zshrc" ]; then
         echo "  SKIP: no .zshrc at $zshrc"
@@ -83,9 +83,10 @@ validate_user_config() {
 
     node_path=$(get_export_path "$zshrc" "NODE_EXTRA_CA_CERTS" "$home")
     pip_path=$(get_export_path "$zshrc" "REQUESTS_CA_BUNDLE" "$home")
+    conan_path=$(get_export_path "$zshrc" "CONAN_CACERT_PATH" "$home")
 
-    if [ -z "$node_path" ] && [ -z "$pip_path" ]; then
-        echo "  WARN: no NODE_EXTRA_CA_CERTS or REQUESTS_CA_BUNDLE in $label"
+    if [ -z "$node_path" ] && [ -z "$pip_path" ] && [ -z "$conan_path" ]; then
+        echo "  WARN: no NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE or CONAN_CACERT_PATH in $label"
         return 0
     fi
 
@@ -95,6 +96,9 @@ validate_user_config() {
     fi
     if [ -n "$pip_path" ] && [ "$pip_path" != "$node_path" ]; then
         validate_pem "$pip_path" || FAIL=$((FAIL+1))
+    fi
+    if [ -n "$conan_path" ] && [ "$conan_path" != "$node_path" ] && [ "$conan_path" != "$pip_path" ]; then
+        validate_pem "$conan_path" || FAIL=$((FAIL+1))
     fi
 }
 
@@ -112,7 +116,7 @@ if [ "$ALL_USERS" -eq 1 ]; then
         validate_user_config "$homedir/.zshrc" "$homedir" "user $user"
     done
 else
-    # Default: current user only. Reads ~/.zshrc and validates NODE_EXTRA_CA_CERTS / REQUESTS_CA_BUNDLE paths.
+    # Default: current user only. Reads ~/.zshrc and validates NODE_EXTRA_CA_CERTS / REQUESTS_CA_BUNDLE / CONAN_CACERT_PATH paths.
     echo "Validating current user config (~/.zshrc) and cert path(s)..."
     [ -z "$HOME" ] && HOME=$(eval echo ~)
     validate_user_config "$HOME/.zshrc" "$HOME" "current user"

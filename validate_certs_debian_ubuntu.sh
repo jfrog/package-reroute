@@ -27,7 +27,7 @@ Options:
   --all-users                      Validate /home/* users' ~/.bashrc and ~/.zshrc (requires root).
   -h, --help                       Show this help
 
-Also validates $PROFILED_FILE when it exists (NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE, SSL_CERT_FILE).
+Also validates $PROFILED_FILE when it exists (NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE, SSL_CERT_FILE, CONAN_CACERT_PATH).
 EOF
 }
 
@@ -137,6 +137,7 @@ validate_from_rc_files() {
         validate_path_deduped "$(get_export_path "$rc" "NODE_EXTRA_CA_CERTS" "$home")"
         validate_path_deduped "$(get_export_path "$rc" "REQUESTS_CA_BUNDLE" "$home")"
         validate_path_deduped "$(get_export_path "$rc" "SSL_CERT_FILE" "$home")"
+        validate_path_deduped "$(get_export_path "$rc" "CONAN_CACERT_PATH" "$home")"
     done
 
     if [[ $any -eq 0 ]]; then
@@ -145,7 +146,7 @@ validate_from_rc_files() {
     fi
 
     if [[ "$DEDUPE" == "|" ]]; then
-        echo "  WARN: no NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE, or SSL_CERT_FILE in rc files for $label"
+        echo "  WARN: no NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE, SSL_CERT_FILE, or CONAN_CACERT_PATH in rc files for $label"
     fi
 }
 
@@ -160,6 +161,7 @@ validate_profiled() {
     validate_path_deduped "$(get_export_path "$PROFILED_FILE" "NODE_EXTRA_CA_CERTS" "")"
     validate_path_deduped "$(get_export_path "$PROFILED_FILE" "REQUESTS_CA_BUNDLE" "")"
     validate_path_deduped "$(get_export_path "$PROFILED_FILE" "SSL_CERT_FILE" "")"
+    validate_path_deduped "$(get_export_path "$PROFILED_FILE" "CONAN_CACERT_PATH" "")"
 
     if [[ "$DEDUPE" == "|" ]]; then
         echo "  WARN: no expected exports in $PROFILED_FILE"
