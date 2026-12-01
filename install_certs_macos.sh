@@ -8,7 +8,7 @@
 #     npm: Node only. python: Python TLS (uv, requests) only.
 #     huggingface: same as python plus Hugging Face Hub env vars.
 #     conan: Conan TLS (Conan 1 and 2) plus CONAN_REVISIONS_ENABLED=1 for Conan 1 package reroute.
-#     all: npm + python + huggingface + Conan TLS (not CONAN_REVISIONS_ENABLED).
+#     all: npm + python + huggingface + conan.
 #   --extract-path <path>      Path under each user's home for the PEM
 #                              (writes ~/<path>/package-route.pem). The PEM is a single
 #                              export of BOTH macOS Keychains (SystemRootCertificates +
@@ -28,8 +28,7 @@
 #     NODE_USE_SYSTEM_CA=1, NODE_EXTRA_CA_CERTS, UV_NATIVE_TLS=true,
 #     UV_SYSTEM_CERTS=true, REQUESTS_CA_BUNDLE,
 #     (for huggingface / all) HF_HUB_DISABLE_XET, HF_HUB_ETAG_TIMEOUT, HF_HUB_DOWNLOAD_TIMEOUT
-#     (for conan / all) CONAN_CACERT_PATH, REQUESTS_CA_BUNDLE
-#     (for conan only) CONAN_REVISIONS_ENABLED=1
+#     (for conan / all) CONAN_CACERT_PATH, REQUESTS_CA_BUNDLE, CONAN_REVISIONS_ENABLED=1
 #
 #   Best-effort Docker Hub credential cleanup for the target user.
 #
@@ -72,7 +71,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --package npm|python|huggingface|conan|all"
             echo "                           npm: Node only. python: Python TLS (uv, requests). huggingface: python + Hugging Face Hub."
             echo "                           conan: Conan TLS + CONAN_REVISIONS_ENABLED=1 (Conan 1 package reroute)."
-            echo "                           all: npm + python + huggingface + Conan TLS (default: all)"
+            echo "                           all: npm + python + huggingface + conan (default: all)"
             echo "  --extract-path <path>      Path under each user's home for the PEM (writes ~/<path>/package-route.pem as a full Keychain dump)"
             echo "  --use-cert <path>          Path to an existing PEM cert file (cannot be used with --extract-path)"
             echo "  --install-dependencies     Install openssl via Homebrew if missing, then continue"
@@ -125,9 +124,7 @@ fi
 do_npm() { [ "$PACKAGE" = "npm" ] || [ "$PACKAGE" = "all" ]; }
 do_python_tls() { [ "$PACKAGE" = "python" ] || [ "$PACKAGE" = "huggingface" ] || [ "$PACKAGE" = "all" ]; }
 do_huggingface() { [ "$PACKAGE" = "huggingface" ] || [ "$PACKAGE" = "all" ]; }
-do_conan_tls() { [ "$PACKAGE" = "conan" ] || [ "$PACKAGE" = "all" ]; }
-# Changes Conan 1 behaviour for every Conan 1 user on the machine, so only on an explicit --package conan.
-do_conan_revisions() { [ "$PACKAGE" = "conan" ]; }
+do_conan() { [ "$PACKAGE" = "conan" ] || [ "$PACKAGE" = "all" ]; }
 
 DOCKER_HUB_KEYS=(
     "https://index.docker.io/v1/"
@@ -254,7 +251,7 @@ add_exports_to_file() {
         ensure_export "$f" "HF_HUB_ETAG_TIMEOUT" "86400"
         ensure_export "$f" "HF_HUB_DOWNLOAD_TIMEOUT" "86400"
     fi
-    if do_conan_tls; then
+    if do_conan; then
         # Conan 1 passes its own CA file to requests and ignores REQUESTS_CA_BUNDLE; Conan 2 reads REQUESTS_CA_BUNDLE.
         # Both replace the default roots, so the PEM must be the full trust store, not SASE-only.
         for var in CONAN_CACERT_PATH REQUESTS_CA_BUNDLE; do
@@ -264,8 +261,6 @@ add_exports_to_file() {
                 replace_export_in_file "$f" "$var" "$cert_path"
             fi
         done
-    fi
-    if do_conan_revisions; then
         # An Artifactory Conan remote serves only the v2 API, which Conan 1 uses only with revisions enabled.
         ensure_export "$f" "CONAN_REVISIONS_ENABLED" "1"
     fi

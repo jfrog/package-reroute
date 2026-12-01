@@ -26,7 +26,7 @@
 #   - npm uses the single installed custom cert
 #   - Python TLS: REQUESTS_CA_BUNDLE, SSL_CERT_FILE (python / huggingface / all)
 #   - Hugging Face Hub: HF_HUB_* (huggingface or all)
-#   - Conan TLS: CONAN_CACERT_PATH, REQUESTS_CA_BUNDLE (conan or all); CONAN_REVISIONS_ENABLED=1 (conan only)
+#   - Conan: CONAN_CACERT_PATH, REQUESTS_CA_BUNDLE, CONAN_REVISIONS_ENABLED=1 (conan or all)
 #   - Best-effort Docker Hub credential cleanup for the target user
 #   - New terminals should pick up the env vars automatically
 
@@ -49,7 +49,7 @@ Options:
   --use-cert <path>       Path to an existing PEM/CRT certificate file
   --package npm|python|huggingface|conan|all
                           npm, python TLS, python+huggingface, conan (Conan TLS + CONAN_REVISIONS_ENABLED=1),
-                          or all (default: all; Conan TLS without CONAN_REVISIONS_ENABLED)
+                          or all (default: all)
   --cert-name <name>      Base name for installed cert (default: ${CERT_BASENAME})
   -h, --help              Show this help
 
@@ -65,9 +65,7 @@ EOF
 do_npm() { [[ "$PACKAGE" == "npm" || "$PACKAGE" == "all" ]]; }
 do_python_tls() { [[ "$PACKAGE" == "python" || "$PACKAGE" == "huggingface" || "$PACKAGE" == "all" ]]; }
 do_huggingface() { [[ "$PACKAGE" == "huggingface" || "$PACKAGE" == "all" ]]; }
-do_conan_tls() { [[ "$PACKAGE" == "conan" || "$PACKAGE" == "all" ]]; }
-# Changes Conan 1 behaviour for every Conan 1 user on the machine, so only on an explicit --package conan.
-do_conan_revisions() { [[ "$PACKAGE" == "conan" ]]; }
+do_conan() { [[ "$PACKAGE" == "conan" || "$PACKAGE" == "all" ]]; }
 
 DOCKER_HUB_KEYS=(
     "https://index.docker.io/v1/"
@@ -221,13 +219,11 @@ write_profiled() {
             echo "export HF_HUB_DOWNLOAD_TIMEOUT=86400"
             echo
         fi
-        if do_conan_tls; then
+        if do_conan; then
             # Conan 1 ignores REQUESTS_CA_BUNDLE and reads CONAN_CACERT_PATH; Conan 2 reads REQUESTS_CA_BUNDLE.
             echo "export CONAN_CACERT_PATH=\"$SYSTEM_CA_BUNDLE\""
             do_python_tls || echo "export REQUESTS_CA_BUNDLE=\"$SYSTEM_CA_BUNDLE\""
-            echo
-        fi
-        if do_conan_revisions; then
+            # An Artifactory Conan remote serves only the v2 API, which Conan 1 uses only with revisions enabled.
             echo "export CONAN_REVISIONS_ENABLED=1"
             echo
         fi
@@ -344,11 +340,9 @@ update_user_shell_rc() {
         ensure_export_in_file "$rc_file" "HF_HUB_ETAG_TIMEOUT" "86400"
         ensure_export_in_file "$rc_file" "HF_HUB_DOWNLOAD_TIMEOUT" "86400"
     fi
-    if do_conan_tls; then
+    if do_conan; then
         ensure_export_in_file "$rc_file" "CONAN_CACERT_PATH" "$SYSTEM_CA_BUNDLE"
         ensure_export_in_file "$rc_file" "REQUESTS_CA_BUNDLE" "$SYSTEM_CA_BUNDLE"
-    fi
-    if do_conan_revisions; then
         ensure_export_in_file "$rc_file" "CONAN_REVISIONS_ENABLED" "1"
     fi
 
@@ -445,11 +439,11 @@ print_done() {
         echo "  HF_HUB_DOWNLOAD_TIMEOUT=86400"
         echo
     fi
-    if do_conan_tls; then
+    if do_conan; then
         echo "Conan:"
         echo "  CONAN_CACERT_PATH=$SYSTEM_CA_BUNDLE"
         echo "  REQUESTS_CA_BUNDLE=$SYSTEM_CA_BUNDLE"
-        do_conan_revisions && echo "  CONAN_REVISIONS_ENABLED=1"
+        echo "  CONAN_REVISIONS_ENABLED=1"
         echo
     fi
 

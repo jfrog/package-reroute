@@ -51,7 +51,7 @@ Environment variables by platform (see each section for details):
 | `HF_HUB_ETAG_TIMEOUT=86400` | Python **huggingface_hub** | Set when **`huggingface` or `all`**: ETag check timeout (seconds); reduces spurious failures on slow paths |
 | `HF_HUB_DOWNLOAD_TIMEOUT=86400` | Python **huggingface_hub** | Set when **`huggingface` or `all`**: download timeout (seconds) |
 | `CONAN_CACERT_PATH=<path>` | **Conan 1** | Set when **`conan` or `all`**, to the same PEM as `REQUESTS_CA_BUNDLE`. Conan 1 passes its own CA file to requests and ignores `REQUESTS_CA_BUNDLE`. Conan 2 uses `REQUESTS_CA_BUNDLE`, which **`conan`** also sets. The PEM must be the full trust store, not the inspection CA alone |
-| `CONAN_REVISIONS_ENABLED=1` | **Conan 1** | Set **only** with an explicit **`conan`** (not `all`): needed to reroute Conan 1 to an Artifactory Conan remote, which serves only the v2 API that Conan 1 uses with revisions on. It changes Conan 1 behavior (revisions in uploads and lockfiles) for every Conan 1 user on the machine. Conan 2 ignores it |
+| `CONAN_REVISIONS_ENABLED=1` | **Conan 1** | Set when **`conan` or `all`**: needed to reroute Conan 1 to an Artifactory Conan remote, which serves only the v2 API that Conan 1 uses with revisions on. It changes Conan 1 behavior (revisions in uploads and lockfiles) for every Conan 1 user on the machine. Conan 2 ignores it |
 
 ---
 
@@ -255,7 +255,7 @@ Tests are black-box (exit codes and stdout/stderr). Paths are passed to the vali
 
 #### 1. Argument handling
 
-- **--package** defaults to `all` if omitted; must be `npm`, `python`, `huggingface`, `conan`, or `all` (**all** = npm + Python TLS + Hugging Face Hub + Conan TLS; `CONAN_REVISIONS_ENABLED` only with `conan`).
+- **--package** defaults to `all` if omitted; must be `npm`, `python`, `huggingface`, `conan`, or `all` (**all** = npm + Python TLS + Hugging Face Hub + Conan).
 - **Cert source** is one of:
   - **Keychain export:** `--extract-path` set; `--use-cert` must not be set.
   - **Use file:** `--use-cert` set; `--extract-path` must not be set.
@@ -312,7 +312,7 @@ For **Hugging Face Hub** (if `--package` is `huggingface` or `all`):
 For **Conan** (if `--package` is `conan` or `all`):
 
 - Add or replace `CONAN_CACERT_PATH` and `REQUESTS_CA_BUNDLE` so they point at the selected cert path.
-- With **`conan` only**, also ensure `CONAN_REVISIONS_ENABLED=1`.
+- Ensure `CONAN_REVISIONS_ENABLED=1`.
 
 ---
 
@@ -658,7 +658,7 @@ powershell -ExecutionPolicy Bypass -File install_certs_windows.ps1 -Package all 
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `-Package` | No (default: **all**) | `npm`, `python`, `huggingface`, `ruby`, `conan`, or `all` (all = npm + Python TLS + Ruby + Hugging Face Hub + Conan TLS; `CONAN_REVISIONS_ENABLED` only with `conan`). |
+| `-Package` | No (default: **all**) | `npm`, `python`, `huggingface`, `ruby`, `conan`, or `all` (all = npm + Python TLS + Ruby + Hugging Face Hub + Conan). |
 | `-ExtractPath` | Yes* | Directory under each user's profile for **package-route.pem** (rooted paths are normalized to a folder under the profile, same idea as macOS). Full trust-store export. Cannot be used with `-UseCert`. |
 | `-UseCert` | Yes* | Path to an existing PEM file. Cannot be used with `-ExtractPath`. |
 

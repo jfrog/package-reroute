@@ -5,9 +5,8 @@
 #
 # Parameters:
 #   -Package npm|python|huggingface|ruby|conan|all
-#     npm / python / huggingface / ruby / conan / all (all = npm + Python TLS + Ruby + Hugging Face Hub + Conan TLS)
+#     npm / python / huggingface / ruby / conan / all (all = npm + Python TLS + Ruby + Hugging Face Hub + conan)
 #     conan: CONAN_CACERT_PATH and REQUESTS_CA_BUNDLE, plus CONAN_REVISIONS_ENABLED=1 (Conan 1 package reroute).
-#     all sets the Conan TLS vars but not CONAN_REVISIONS_ENABLED.
 #   -ExtractPath <path>    Directory for the PEM (writes <path>\package-route.pem); relative to each
 #                          user's profile or absolute. Full export of Windows trust stores (Root,
 #                          AuthRoot, and Intermediate CA stores) — system roots, enterprise CAs, and
@@ -63,8 +62,6 @@ function DoPythonTls { $Package -eq 'python' -or $Package -eq 'huggingface' -or 
 function DoHuggingface { $Package -eq 'huggingface' -or $Package -eq 'all' }
 function DoRuby { $Package -eq 'ruby' -or $Package -eq 'all' }
 function DoConan { $Package -eq 'conan' -or $Package -eq 'all' }
-# Changes Conan 1 behaviour for every Conan 1 user on the machine, so only on an explicit -Package conan.
-function DoConanRevisions { $Package -eq 'conan' }
 
 $DockerHubKeys = @(
     "https://index.docker.io/v1/",
@@ -329,7 +326,7 @@ public static class NativeMethods {
 }
 
 function Set-UserEnvRegistryValues {
-    param([string]$KeyPath, [string]$CertPath, [bool]$DoNpm, [bool]$DoPythonTls, [bool]$DoHuggingface, [bool]$DoRuby, [bool]$DoConan, [bool]$DoConanRevisions)
+    param([string]$KeyPath, [string]$CertPath, [bool]$DoNpm, [bool]$DoPythonTls, [bool]$DoHuggingface, [bool]$DoRuby, [bool]$DoConan)
     if (-not (Test-Path -LiteralPath $KeyPath)) {
         New-Item -Path $KeyPath -Force -ErrorAction Stop | Out-Null
     }
@@ -355,16 +352,15 @@ function Set-UserEnvRegistryValues {
         # Conan 1 ignores REQUESTS_CA_BUNDLE and reads CONAN_CACERT_PATH; Conan 2 reads REQUESTS_CA_BUNDLE.
         Set-ItemProperty -Path $KeyPath -Name "CONAN_CACERT_PATH" -Value $CertPath -Type String -Force
         Set-ItemProperty -Path $KeyPath -Name "REQUESTS_CA_BUNDLE" -Value $CertPath -Type String -Force
-    }
-    if ($DoConanRevisions) {
+        # An Artifactory Conan remote serves only the v2 API, which Conan 1 uses only with revisions enabled.
         Set-ItemProperty -Path $KeyPath -Name "CONAN_REVISIONS_ENABLED" -Value "1" -Type String -Force
     }
 }
 
 function Set-OtherUserEnvVars {
-    param([string]$ProfilePath, [string]$CertPath, [bool]$DoNpm, [bool]$DoPythonTls, [bool]$DoHuggingface, [bool]$DoRuby, [bool]$DoConan, [bool]$DoConanRevisions)
+    param([string]$ProfilePath, [string]$CertPath, [bool]$DoNpm, [bool]$DoPythonTls, [bool]$DoHuggingface, [bool]$DoRuby, [bool]$DoConan)
     if (Test-SameProfilePath -A $ProfilePath -B $env:USERPROFILE) {
-        Set-CurrentUserCertEnvVars -CertPath $CertPath -DoNpm:$DoNpm -DoPythonTls:$DoPythonTls -DoHuggingface:$DoHuggingface -DoRuby:$DoRuby -DoConan:$DoConan -DoConanRevisions:$DoConanRevisions
+        Set-CurrentUserCertEnvVars -CertPath $CertPath -DoNpm:$DoNpm -DoPythonTls:$DoPythonTls -DoHuggingface:$DoHuggingface -DoRuby:$DoRuby -DoConan:$DoConan
         Send-EnvironmentChangeNotification
         return
     }
@@ -388,7 +384,7 @@ function Set-OtherUserEnvVars {
         $keyPath = "Registry::HKEY_USERS\$tempKey\Environment"
     }
     try {
-        Set-UserEnvRegistryValues -KeyPath $keyPath -CertPath $CertPath -DoNpm:$DoNpm -DoPythonTls:$DoPythonTls -DoHuggingface:$DoHuggingface -DoRuby:$DoRuby -DoConan:$DoConan -DoConanRevisions:$DoConanRevisions
+        Set-UserEnvRegistryValues -KeyPath $keyPath -CertPath $CertPath -DoNpm:$DoNpm -DoPythonTls:$DoPythonTls -DoHuggingface:$DoHuggingface -DoRuby:$DoRuby -DoConan:$DoConan
     } finally {
         if ($weLoaded -and $tempKey) { & reg.exe unload "HKU\$tempKey" 2>&1 | Out-Null }
     }
@@ -415,21 +411,20 @@ function Remove-CertEnvVar {
 }
 
 function Clear-CertEnvVars {
-    param([string]$Scope, [bool]$DoNpm, [bool]$DoPythonTls, [bool]$DoRuby, [bool]$DoHuggingface, [bool]$DoConan, [bool]$DoConanRevisions)
+    param([string]$Scope, [bool]$DoNpm, [bool]$DoPythonTls, [bool]$DoRuby, [bool]$DoHuggingface, [bool]$DoConan)
     $vars = @()
     if ($DoNpm) { $vars += @("NODE_EXTRA_CA_CERTS", "NODE_USE_SYSTEM_CA") }
     if ($DoPythonTls) { $vars += @("UV_NATIVE_TLS", "UV_SYSTEM_CERTS", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE") }
     elseif ($DoRuby) { $vars += @("SSL_CERT_FILE") }
     if ($DoHuggingface) { $vars += @("HF_HUB_DISABLE_XET", "HF_HUB_ETAG_TIMEOUT", "HF_HUB_DOWNLOAD_TIMEOUT") }
-    if ($DoConan) { $vars += @("CONAN_CACERT_PATH", "REQUESTS_CA_BUNDLE") }
-    if ($DoConanRevisions) { $vars += @("CONAN_REVISIONS_ENABLED") }
+    if ($DoConan) { $vars += @("CONAN_CACERT_PATH", "REQUESTS_CA_BUNDLE", "CONAN_REVISIONS_ENABLED") }
     foreach ($var in ($vars | Select-Object -Unique)) {
         Remove-CertEnvVar -VarName $var -Scope $Scope
     }
 }
 
 function Set-CurrentUserCertEnvVars {
-    param([string]$CertPath, [bool]$DoNpm, [bool]$DoPythonTls, [bool]$DoHuggingface, [bool]$DoRuby, [bool]$DoConan, [bool]$DoConanRevisions)
+    param([string]$CertPath, [bool]$DoNpm, [bool]$DoPythonTls, [bool]$DoHuggingface, [bool]$DoRuby, [bool]$DoConan)
     if ($DoNpm) {
         [Environment]::SetEnvironmentVariable("NODE_USE_SYSTEM_CA", "1", "User")
         [Environment]::SetEnvironmentVariable("NODE_EXTRA_CA_CERTS", $CertPath, "User")
@@ -451,14 +446,12 @@ function Set-CurrentUserCertEnvVars {
     if ($DoConan) {
         [Environment]::SetEnvironmentVariable("CONAN_CACERT_PATH", $CertPath, "User")
         [Environment]::SetEnvironmentVariable("REQUESTS_CA_BUNDLE", $CertPath, "User")
-    }
-    if ($DoConanRevisions) {
         [Environment]::SetEnvironmentVariable("CONAN_REVISIONS_ENABLED", "1", "User")
     }
 }
 
 function Set-ScopedCertEnvVars {
-    param([string]$CertPath, [string]$Scope, [bool]$DoNpm, [bool]$DoPythonTls, [bool]$DoHuggingface, [bool]$DoRuby, [bool]$DoConan, [bool]$DoConanRevisions)
+    param([string]$CertPath, [string]$Scope, [bool]$DoNpm, [bool]$DoPythonTls, [bool]$DoHuggingface, [bool]$DoRuby, [bool]$DoConan)
     if ($DoNpm) {
         [Environment]::SetEnvironmentVariable("NODE_USE_SYSTEM_CA", "1", $Scope)
         [Environment]::SetEnvironmentVariable("NODE_EXTRA_CA_CERTS", $CertPath, $Scope)
@@ -480,8 +473,6 @@ function Set-ScopedCertEnvVars {
     if ($DoConan) {
         [Environment]::SetEnvironmentVariable("CONAN_CACERT_PATH", $CertPath, $Scope)
         [Environment]::SetEnvironmentVariable("REQUESTS_CA_BUNDLE", $CertPath, $Scope)
-    }
-    if ($DoConanRevisions) {
         [Environment]::SetEnvironmentVariable("CONAN_REVISIONS_ENABLED", "1", $Scope)
     }
 }
@@ -544,7 +535,7 @@ if ($certMode -eq "Extract") {
                     throw "Exported PEM file is invalid: $certPath"
                 }
                 $certCount = (Get-PemBlocksFromFile -Path $certPath).Count
-                Set-OtherUserEnvVars -ProfilePath $userHome -CertPath $certPath -DoNpm:(DoNpm) -DoPythonTls:(DoPythonTls) -DoHuggingface:(DoHuggingface) -DoRuby:(DoRuby) -DoConan:(DoConan) -DoConanRevisions:(DoConanRevisions)
+                Set-OtherUserEnvVars -ProfilePath $userHome -CertPath $certPath -DoNpm:(DoNpm) -DoPythonTls:(DoPythonTls) -DoHuggingface:(DoHuggingface) -DoRuby:(DoRuby) -DoConan:(DoConan)
                 Write-Host "   + $(Split-Path -Leaf $userHome): $certCount certs → $certPath (env vars set)"
                 $deployedCount++
             } catch {
@@ -565,7 +556,7 @@ if ($certMode -eq "Extract") {
             exit 1
         }
         $certCount = (Get-PemBlocksFromFile -Path $certPath).Count
-        Set-CurrentUserCertEnvVars -CertPath $certPath -DoNpm:(DoNpm) -DoPythonTls:(DoPythonTls) -DoHuggingface:(DoHuggingface) -DoRuby:(DoRuby) -DoConan:(DoConan) -DoConanRevisions:(DoConanRevisions)
+        Set-CurrentUserCertEnvVars -CertPath $certPath -DoNpm:(DoNpm) -DoPythonTls:(DoPythonTls) -DoHuggingface:(DoHuggingface) -DoRuby:(DoRuby) -DoConan:(DoConan)
         Write-Host "   + $certCount certs → $certPath"
         if (DoNpm) { Write-Host "   + NODE_USE_SYSTEM_CA and NODE_EXTRA_CA_CERTS set." }
         if (DoPythonTls) {
@@ -573,25 +564,23 @@ if ($certMode -eq "Extract") {
         }
         if ((DoRuby) -and -not (DoPythonTls)) { Write-Host "   + SSL_CERT_FILE set to $certPath" }
         if (DoHuggingface) { Write-Host "   + Hugging Face Hub timeouts / HF_HUB_DISABLE_XET set." }
-        if (DoConan) { Write-Host "   + CONAN_CACERT_PATH and REQUESTS_CA_BUNDLE set to $certPath" }
-        if (DoConanRevisions) { Write-Host "   + CONAN_REVISIONS_ENABLED=1 set." }
+        if (DoConan) { Write-Host "   + CONAN_CACERT_PATH and REQUESTS_CA_BUNDLE set to $certPath; CONAN_REVISIONS_ENABLED=1 set." }
     }
 }
 
 if ($certMode -eq "UseCert") {
     $envScope = if ($isSystemContext -or $isAdmin) { "Machine" } else { "User" }
     Write-Host "[2/4] Setting Environment Variables ($envScope)..."
-    Set-ScopedCertEnvVars -CertPath $UseCert -Scope $envScope -DoNpm:(DoNpm) -DoPythonTls:(DoPythonTls) -DoHuggingface:(DoHuggingface) -DoRuby:(DoRuby) -DoConan:(DoConan) -DoConanRevisions:(DoConanRevisions)
+    Set-ScopedCertEnvVars -CertPath $UseCert -Scope $envScope -DoNpm:(DoNpm) -DoPythonTls:(DoPythonTls) -DoHuggingface:(DoHuggingface) -DoRuby:(DoRuby) -DoConan:(DoConan)
     if (DoNpm) { Write-Host "   + NODE_USE_SYSTEM_CA and NODE_EXTRA_CA_CERTS set." }
     if (DoPythonTls) {
         Write-Host "   + UV_NATIVE_TLS, UV_SYSTEM_CERTS set; REQUESTS_CA_BUNDLE and SSL_CERT_FILE set to $UseCert"
         if (DoHuggingface) { Write-Host "   + HF_HUB_DISABLE_XET and HF Hub timeouts set." }
     }
     if ((DoRuby) -and -not (DoPythonTls)) { Write-Host "   + SSL_CERT_FILE set to $UseCert" }
-    if (DoConan) { Write-Host "   + CONAN_CACERT_PATH and REQUESTS_CA_BUNDLE set to $UseCert" }
-    if (DoConanRevisions) { Write-Host "   + CONAN_REVISIONS_ENABLED=1 set." }
+    if (DoConan) { Write-Host "   + CONAN_CACERT_PATH and REQUESTS_CA_BUNDLE set to $UseCert; CONAN_REVISIONS_ENABLED=1 set." }
     if ($envScope -eq "Machine") {
-        Clear-CertEnvVars -Scope "User" -DoNpm:(DoNpm) -DoPythonTls:(DoPythonTls) -DoRuby:(DoRuby) -DoHuggingface:(DoHuggingface) -DoConan:(DoConan) -DoConanRevisions:(DoConanRevisions)
+        Clear-CertEnvVars -Scope "User" -DoNpm:(DoNpm) -DoPythonTls:(DoPythonTls) -DoRuby:(DoRuby) -DoHuggingface:(DoHuggingface) -DoConan:(DoConan)
         Write-Host "   + Cleared User-level cert vars so Machine settings apply."
     }
 }
