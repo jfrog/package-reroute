@@ -4,7 +4,7 @@
 # via environment variables.
 #
 # Run:
-#   sudo bash install_certs_debian_ubuntu.sh --use-cert /path/to/cert.pem [--package npm|python|huggingface|all]
+#   sudo bash install_certs_debian_ubuntu.sh --use-cert /path/to/cert.pem [--package npm|python|huggingface|conan|all]
 #
 # Examples:
 #   sudo bash install_certs_debian_ubuntu.sh --use-cert /tmp/company-ca.pem
@@ -26,6 +26,7 @@
 #   - npm uses the single installed custom cert
 #   - Python TLS: REQUESTS_CA_BUNDLE, SSL_CERT_FILE (python / huggingface / all)
 #   - Hugging Face Hub: HF_HUB_* (huggingface or all)
+#   - Conan: CONAN_CACERT_PATH, REQUESTS_CA_BUNDLE, CONAN_REVISIONS_ENABLED=1 (conan or all)
 #   - Best-effort Docker Hub credential cleanup for the target user
 #   - New terminals should pick up the env vars automatically
 
@@ -42,11 +43,13 @@ SYSTEM_CA_BUNDLE="/etc/ssl/certs/ca-certificates.crt"
 usage() {
     cat <<EOF
 Usage:
-  sudo $0 --use-cert <path> [--package npm|python|huggingface|all] [--cert-name <name>]
+  sudo $0 --use-cert <path> [--package npm|python|huggingface|conan|all] [--cert-name <name>]
 
 Options:
   --use-cert <path>       Path to an existing PEM/CRT certificate file
-  --package npm|python|huggingface|all   npm, python TLS, python+huggingface, or all (default: all)
+  --package npm|python|huggingface|conan|all
+                          npm, python TLS, python+huggingface, conan (Conan TLS + CONAN_REVISIONS_ENABLED=1),
+                          or all (default: all)
   --cert-name <name>      Base name for installed cert (default: ${CERT_BASENAME})
   -h, --help              Show this help
 
@@ -62,6 +65,7 @@ EOF
 do_npm() { [[ "$PACKAGE" == "npm" || "$PACKAGE" == "all" ]]; }
 do_python_tls() { [[ "$PACKAGE" == "python" || "$PACKAGE" == "huggingface" || "$PACKAGE" == "all" ]]; }
 do_huggingface() { [[ "$PACKAGE" == "huggingface" || "$PACKAGE" == "all" ]]; }
+do_conan() { [[ "$PACKAGE" == "conan" || "$PACKAGE" == "all" ]]; }
 
 DOCKER_HUB_KEYS=(
     "https://index.docker.io/v1/"
@@ -107,9 +111,9 @@ parse_args() {
     done
 
     case "$PACKAGE" in
-        npm|python|huggingface|all) ;;
+        npm|python|huggingface|conan|all) ;;
         *)
-            echo "Error: --package must be npm, python, huggingface, or all (got: $PACKAGE)." >&2
+            echo "Error: --package must be npm, python, huggingface, conan, or all (got: $PACKAGE)." >&2
             exit 1
             ;;
     esac
@@ -213,6 +217,14 @@ write_profiled() {
             echo "export HF_HUB_DISABLE_XET=1"
             echo "export HF_HUB_ETAG_TIMEOUT=86400"
             echo "export HF_HUB_DOWNLOAD_TIMEOUT=86400"
+            echo
+        fi
+        if do_conan; then
+            # Conan 1 ignores REQUESTS_CA_BUNDLE and reads CONAN_CACERT_PATH; Conan 2 reads REQUESTS_CA_BUNDLE.
+            echo "export CONAN_CACERT_PATH=\"$SYSTEM_CA_BUNDLE\""
+            do_python_tls || echo "export REQUESTS_CA_BUNDLE=\"$SYSTEM_CA_BUNDLE\""
+            # An Artifactory Conan remote serves only the v2 API, which Conan 1 uses only with revisions enabled.
+            echo "export CONAN_REVISIONS_ENABLED=1"
             echo
         fi
     } > "$PROFILED_FILE"
@@ -328,6 +340,11 @@ update_user_shell_rc() {
         ensure_export_in_file "$rc_file" "HF_HUB_ETAG_TIMEOUT" "86400"
         ensure_export_in_file "$rc_file" "HF_HUB_DOWNLOAD_TIMEOUT" "86400"
     fi
+    if do_conan; then
+        ensure_export_in_file "$rc_file" "CONAN_CACERT_PATH" "$SYSTEM_CA_BUNDLE"
+        ensure_export_in_file "$rc_file" "REQUESTS_CA_BUNDLE" "$SYSTEM_CA_BUNDLE"
+        ensure_export_in_file "$rc_file" "CONAN_REVISIONS_ENABLED" "1"
+    fi
 
     chown "$target_user":"$target_user" "$rc_file" 2>/dev/null || true
 }
@@ -420,6 +437,13 @@ print_done() {
         echo "  HF_HUB_DISABLE_XET=1"
         echo "  HF_HUB_ETAG_TIMEOUT=86400"
         echo "  HF_HUB_DOWNLOAD_TIMEOUT=86400"
+        echo
+    fi
+    if do_conan; then
+        echo "Conan:"
+        echo "  CONAN_CACERT_PATH=$SYSTEM_CA_BUNDLE"
+        echo "  REQUESTS_CA_BUNDLE=$SYSTEM_CA_BUNDLE"
+        echo "  CONAN_REVISIONS_ENABLED=1"
         echo
     fi
 

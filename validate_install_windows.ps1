@@ -92,7 +92,7 @@ function Validate-Pem {
 # Get effective cert paths for current user (User overrides Machine on Windows).
 function Get-CurrentUserCertPaths {
     $paths = @()
-    foreach ($var in @("NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE")) {
+    foreach ($var in @("NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE", "CONAN_CACERT_PATH")) {
         $val = [Environment]::GetEnvironmentVariable($var, "User")
         if ([string]::IsNullOrWhiteSpace($val)) { $val = [Environment]::GetEnvironmentVariable($var, "Machine") }
         if (-not [string]::IsNullOrWhiteSpace($val)) {
@@ -137,7 +137,8 @@ function Get-OtherUserCertPaths {
             $nodePath = (Get-ItemProperty -Path $keyPath -Name "NODE_EXTRA_CA_CERTS" -ErrorAction SilentlyContinue).NODE_EXTRA_CA_CERTS
             $pipPath = (Get-ItemProperty -Path $keyPath -Name "REQUESTS_CA_BUNDLE" -ErrorAction SilentlyContinue).REQUESTS_CA_BUNDLE
             $sslPath = (Get-ItemProperty -Path $keyPath -Name "SSL_CERT_FILE" -ErrorAction SilentlyContinue).SSL_CERT_FILE
-            foreach ($p in @($nodePath, $pipPath, $sslPath)) {
+            $conanPath = (Get-ItemProperty -Path $keyPath -Name "CONAN_CACERT_PATH" -ErrorAction SilentlyContinue).CONAN_CACERT_PATH
+            foreach ($p in @($nodePath, $pipPath, $sslPath, $conanPath)) {
                 if (-not [string]::IsNullOrWhiteSpace($p)) {
                     $p = $p.Trim().Trim('"').Trim("'")
                     if ($p -and $paths -notcontains $p) { $paths += $p }
@@ -164,7 +165,7 @@ if ($AllUsers) {
         $userHome = $ud.FullName
         $paths = Get-OtherUserCertPaths -ProfilePath $userHome
         if ($paths.Count -eq 0) {
-            Write-Host "  SKIP: user $($ud.Name) has no NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE, or SSL_CERT_FILE set"
+            Write-Host "  SKIP: user $($ud.Name) has no NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE, SSL_CERT_FILE, or CONAN_CACERT_PATH set"
             continue
         }
         Write-Host "  Checking user $($ud.Name)..."
@@ -176,7 +177,7 @@ if ($AllUsers) {
     Write-Host "Validating current user config (env) and cert path(s)..."
     $paths = Get-CurrentUserCertPaths
     if ($paths.Count -eq 0) {
-        Write-Host "  WARN: no NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE, or SSL_CERT_FILE set for current user"
+        Write-Host "  WARN: no NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE, SSL_CERT_FILE, or CONAN_CACERT_PATH set for current user"
     } else {
         foreach ($p in $paths) {
             Validate-Pem -Path $p | Out-Null

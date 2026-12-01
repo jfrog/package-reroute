@@ -78,7 +78,7 @@ echo "=== install_certs_macos.sh CLI tests ==="
 assert_exit 0 "'$INSTALL_SCRIPT' --help | head -1"
 assert_exit 1 "'$INSTALL_SCRIPT' --unknown 2>/dev/null"
 assert_exit 1 "'$INSTALL_SCRIPT' --package foo 2>/dev/null"
-assert_stderr "must be npm, python, huggingface, or all" "'$INSTALL_SCRIPT' --package foo 2>&1"
+assert_stderr "must be npm, python, huggingface, conan, or all" "'$INSTALL_SCRIPT' --package foo 2>&1"
 assert_exit 1 "'$INSTALL_SCRIPT' --package all 2>/dev/null"
 assert_stderr "either --extract-path or --use-cert" "'$INSTALL_SCRIPT' --package all 2>&1"
 assert_exit 1 "'$INSTALL_SCRIPT' --use-cert /nonexistent --extract-path /tmp 2>/dev/null"
@@ -115,6 +115,7 @@ fi
 assert_exit 1 "'$INSTALL_SCRIPT' --package npm 2>/dev/null"
 assert_exit 1 "'$INSTALL_SCRIPT' --package python 2>/dev/null"
 assert_exit 1 "'$INSTALL_SCRIPT' --package huggingface 2>/dev/null"
+assert_exit 1 "'$INSTALL_SCRIPT' --package conan 2>/dev/null"
 
 echo ""
 echo "=== validate_install_macos.sh tests (temp PEM and mock home) ==="
@@ -132,6 +133,12 @@ echo "export NODE_EXTRA_CA_CERTS=\"$TMP/cert.pem\"" > "$MOCK_HOME/.zshrc"
 assert_exit 0 "HOME='$MOCK_HOME' '$VALIDATE_SCRIPT' --expected-subject test-cert"
 echo "export REQUESTS_CA_BUNDLE=\"$TMP/cert.pem\"" >> "$MOCK_HOME/.zshrc"
 assert_exit 0 "HOME='$MOCK_HOME' '$VALIDATE_SCRIPT' --expected-subject test-cert"
+
+# CONAN_CACERT_PATH alone is validated; a missing file fails
+echo "export CONAN_CACERT_PATH=\"$TMP/cert.pem\"" > "$MOCK_HOME/.zshrc"
+assert_exit 0 "HOME='$MOCK_HOME' '$VALIDATE_SCRIPT' --expected-subject test-cert"
+echo "export CONAN_CACERT_PATH=\"$TMP/missing.pem\"" > "$MOCK_HOME/.zshrc"
+assert_exit 1 "HOME='$MOCK_HOME' '$VALIDATE_SCRIPT' --expected-subject test-cert 2>/dev/null"
 
 # Point .zshrc at missing file: should fail
 echo "export NODE_EXTRA_CA_CERTS=\"$TMP/missing.pem\"" > "$MOCK_HOME/.zshrc"
