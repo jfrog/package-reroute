@@ -66,6 +66,28 @@ jobs:
         shell: pwsh
         run: ./testing/test_install_certs_jvm_windows.ps1
 
+  test-linux-debian:
+    name: Test (Linux Debian/Ubuntu)
+    runs-on: ubuntu-latest
+    # Docker matrix (Ubuntu 22.04, Debian 12): install_certs_debian_ubuntu.sh, then
+    # validate_certs_debian_ubuntu.sh inside each container.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Debian/Ubuntu install and validate matrix
+        run: ./testing/test_install_certs_debian_ubuntu.sh
+
+  test-linux-rhel:
+    name: Test (Linux RHEL)
+    runs-on: ubuntu-latest
+    # Docker matrix (RHEL UBI 9, Amazon Linux 2023): install_certs_rhel.sh, then
+    # validate_certs_rhel.sh inside each container.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run RHEL install and validate matrix
+        run: ./testing/test_install_certs_rhel.sh
+
   test-linux-jvm:
     name: Test (Linux JVM)
     runs-on: ubuntu-latest
