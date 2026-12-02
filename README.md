@@ -2,15 +2,17 @@
 
 Scripts to install a CA certificate, configure Node/npm, Python (pip, uv, Hugging Face Hub, and related TLS clients), Ruby where supported, and clear Docker Hub credentials that can break redirected Docker Hub pulls.
 
-This document describes the certificate installation and validation scripts for **macOS**, **Linux (Debian/Ubuntu)**, and **Windows**.
+This document describes the certificate installation and validation scripts for **macOS**, **Linux (Debian/Ubuntu and RHEL family)**, and **Windows**.
 
 ## Quickstart — which script do I need?
 
 | Your toolchain | Your OS | Go to |
 |---|---|---|
+| **Maven / Gradle / sbt / Ivy** (JVM) | Linux (RHEL family with Red Hat OpenJDK system trust) | [RHEL (JVM)](#rhel-jvm-install_certs_jvm_rhelsh) |
 | **Maven / Gradle / sbt / Ivy** (JVM) | Linux | [Linux (JVM)](#linux-jvm-install_certs_jvm_linuxsh) |
 | **Node / npm or Python (pip / uv / Hugging Face)** | macOS | [macOS](#macos-install_certs_macossh) |
 | **Node / npm or Python** | Linux (Debian / Ubuntu) | [Linux (Debian/Ubuntu)](#linux-debianubuntu-install_certs_debian_ubuntush) |
+| **Node / npm or Python** | Linux (RHEL / CentOS / Fedora / Rocky / Alma / Amazon Linux) | [Linux (RHEL family)](#linux-rhel-family-install_certs_rhelsh) |
 | **Node / npm or Python** | Windows | [Windows](#windows-install_certs_windowsps1) |
 
 Reference: research wiki [Maven Support in package-reroute (DFLOW-136 / DFLOW-116)](https://jfrog-int.atlassian.net/wiki/spaces/RTFACT/pages/2440101931/).
@@ -24,8 +26,10 @@ Reference: research wiki [Maven Support in package-reroute (DFLOW-136 / DFLOW-11
 | **install_certs_jvm_macos.sh** | macOS (JVM) | Wire per-user `~/.zshrc` `JAVA_TOOL_OPTIONS` to the Jamf-installed JKS (Maven/Gradle/sbt/Ivy) |
 | **validate_certs_jvm_macos.sh** | macOS (JVM) | Validate JVM truststore install (fixed JKS path subject + `~/.zshrc` export) |
 | **build_jvm_truststore_macos.sh** | macOS (JVM) | Build installer-ready JKS from macOS system keychains |
-| **install_certs_debian_ubuntu.sh** | Debian/Ubuntu | Install cert into system trust + profile.d + user shell rc + Docker cleanup |
+| **install_certs_debian_ubuntu.sh** | Debian/Ubuntu | Export the system CA bundle (or use a PEM), set env vars (Node/Python) in each user's shell rc, and clear Docker Hub credentials |
 | **validate_certs_debian_ubuntu.sh** | Debian/Ubuntu | Validate PEM and env config |
+| **install_certs_rhel.sh** | RHEL family | Same as the Debian/Ubuntu script, using the RHEL system CA bundle |
+| **validate_certs_rhel.sh** | RHEL family | Validate PEM and env config |
 | **build_jvm_truststore_linux.sh** | Linux (JVM) | Build installer-ready JKS from Linux system CA bundle |
 | **install_certs_jvm_linux.sh** | Linux (JVM) | Copy local JKS into `/etc/ssl/package-route-jvm/`, wire `JAVA_TOOL_OPTIONS` in `/etc/environment` |
 | **validate_certs_jvm_linux.sh** | Linux (JVM) | Validate JVM truststore install (fixed JKS path + `/etc/environment` + shell-rc) |
@@ -41,12 +45,12 @@ Environment variables by platform (see each section for details):
 
 | Variable | Typical use | Notes |
 |----------|-------------|--------|
-| `NODE_USE_SYSTEM_CA=1` | Node/npm | macOS, Debian, Windows when npm is configured |
+| `NODE_USE_SYSTEM_CA=1` | Node/npm | macOS, Debian/Ubuntu, RHEL, Windows when npm is configured |
 | `NODE_EXTRA_CA_CERTS=<path>` | Node/npm | PEM path (bundle allowed) |
-| `UV_NATIVE_TLS=true` / `1` | Python **uv** | macOS uses `true`; Windows uses `1`; **not** set by the Debian/Ubuntu script |
-| `UV_SYSTEM_CERTS=true` | Python **uv** | Set by macOS and Windows for **`python`**, **`huggingface`**, or **`all`** |
+| `UV_NATIVE_TLS=true` / `1` | Python **uv** | macOS, Debian/Ubuntu and RHEL use `true`; Windows uses `1` |
+| `UV_SYSTEM_CERTS=true` | Python **uv** | Set by every platform script for **`python`**, **`huggingface`**, or **`all`** |
 | `REQUESTS_CA_BUNDLE=<path>` | Python **requests** / many HTTPS stacks | PEM or bundle path |
-| `SSL_CERT_FILE=<path>` | OpenSSL-backed tools, including Ruby | Set on **Debian/Ubuntu** for **`python`**, **`huggingface`**, or **`all`** to the system CA bundle; on **Windows** for **`python`**, **`huggingface`**, **`ruby`**, or **`all`** to the same PEM as other cert vars (`package-route.pem` or `-UseCert` path) |
+| `SSL_CERT_FILE=<path>` | OpenSSL-backed tools, including Ruby | Set on **Debian/Ubuntu and RHEL** for **`python`**, **`huggingface`**, or **`all`** to the same PEM as the other cert vars (`package-route.pem` or the `--use-cert` path); on **Windows** for **`python`**, **`huggingface`**, **`ruby`**, or **`all`** to the same PEM as other cert vars (`package-route.pem` or `-UseCert` path) |
 | `HF_HUB_DISABLE_XET=1` | Python **huggingface_hub** | Set when **`huggingface` or `all`**: disables XET (not supported with typical MITM / Artifactory redirect flows) |
 | `HF_HUB_ETAG_TIMEOUT=86400` | Python **huggingface_hub** | Set when **`huggingface` or `all`**: ETag check timeout (seconds); reduces spurious failures on slow paths |
 | `HF_HUB_DOWNLOAD_TIMEOUT=86400` | Python **huggingface_hub** | Set when **`huggingface` or `all`**: download timeout (seconds) |
@@ -72,7 +76,7 @@ If Docker CLI is unavailable, the scripts skip this step. The cleanup is idempot
 The cleanup runs in the user context where possible because Docker credentials and credential stores are user-scoped:
 
 - **macOS:** uses `SUDO_USER` when present; under JAMF/root execution, falls back to the console user from `/dev/console` and runs through `launchctl asuser`.
-- **Debian/Ubuntu:** uses `SUDO_USER`, then `logname`, then a best-effort active `loginctl` session fallback.
+- **Debian/Ubuntu and RHEL:** uses `SUDO_USER`, then `logname`, then a best-effort active `loginctl` session fallback.
 - **Windows:** runs for the current PowerShell user. If the script runs as `SYSTEM`, Docker cleanup is skipped with a warning because the user's Docker credential store is not accessible from that context.
 
 Known limitation: Docker Desktop GUI sign-in can recreate CLI credentials later. If a user signed in through Docker Desktop, sign out in the Docker Desktop UI as well.
@@ -439,45 +443,128 @@ The same matrix runs on every push and pull request via `.github/workflows/ci.ym
 
 ### Overview
 
-`install_certs_debian_ubuntu.sh` installs a PEM/CRT into the **Debian/Ubuntu system trust store** (`update-ca-certificates`), writes a managed file under **`/etc/profile.d/package-route-certs.sh`**, and updates the target non-root user’s shell rc (`~/.zshrc` or `~/.bashrc`, depending on their login shell). It **only** supports an existing certificate file (**`--use-cert`**); there is no Keychain or cert-store extraction on Linux in this repo.
+`install_certs_debian_ubuntu.sh` configures **Node/npm** and/or **Python** on Debian/Ubuntu to use a custom CA certificate. It follows the same model as [`install_certs_macos.sh`](#macos-install_certs_macossh):
 
-- **npm:** `NODE_USE_SYSTEM_CA=1` and `NODE_EXTRA_CA_CERTS` pointing at the **installed** cert under `/usr/local/share/ca-certificates/` (default basename `package-route-custom-ca.crt`, overridable with `--cert-name`).
-- **Python TLS:** `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE` point at the **system** CA bundle (`/etc/ssl/certs/ca-certificates.crt`), which includes your CA after `update-ca-certificates`. **`UV_NATIVE_TLS` is not set** (unlike macOS/Windows Python flows). **`HF_HUB_*`** are set only for **`huggingface` or `all`**; with **`python` only**, existing `HF_HUB_*` lines in the user’s `~/.bashrc` / `~/.zshrc` are not removed.
-- **Docker:** best-effort Docker Hub credential cleanup runs for the target non-root user.
+- Runs **only as root** (e.g. `sudo`).
+- Either **copies the system CA bundle** (`/etc/ssl/certs/ca-certificates.crt`: the distribution roots plus any enterprise CAs added with `update-ca-certificates`) or **uses an existing** PEM file you provide.
+- For **each user** (UID 1000-65533 with an existing home directory and a login shell), writes the PEM and sets environment variables in that user's shell rc file (`~/.zshrc` for zsh users, otherwise `~/.bashrc`).
+- Clears Docker Hub credentials for the target non-root user, when Docker is installed.
+- **Never modifies the system trust store.** It does not run `update-ca-certificates` and does not write `/etc/profile.d`. A `/etc/profile.d/package-route-certs.sh` left by an older version of the script is removed.
+
+With **`--extract-path`**, each user gets **package-route.pem** under `~/<extract-path>/`, owned by that user and written as that user. With **`--use-cert`**, the install uses your PEM path as-is for every user (make it world-readable; the script warns if a user cannot read it).
+
+> **Behaviour change:** earlier versions required `--use-cert` and installed that certificate into the system trust store. To keep a certificate in the system store, install it with `update-ca-certificates` first and run this script with `--extract-path`, which copies the resulting bundle.
+
+Environment variables written (to the per-user PEM, or the `--use-cert` file):
+
+- **npm:** `NODE_USE_SYSTEM_CA=1`, `NODE_EXTRA_CA_CERTS`.
+- **Python TLS** (`python`, `huggingface`, `all`): `UV_NATIVE_TLS=true`, `UV_SYSTEM_CERTS=true`, `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE`.
+- **Hugging Face Hub** (`huggingface`, `all`): `HF_HUB_DISABLE_XET`, `HF_HUB_ETAG_TIMEOUT`, `HF_HUB_DOWNLOAD_TIMEOUT`.
+
+With `--package python`, existing `HF_HUB_*` or Node lines in a user's rc file are not removed.
 
 ### Requirements
 
 - **Debian or Ubuntu** (script checks `/etc/os-release`).
 - **Root** (`sudo`).
-- **`openssl`** and **`update-ca-certificates`** on `PATH`.
+- **`openssl`**, **`getent`** and **`runuser`** (util-linux) or **`sudo`** on `PATH`.
+- With `--extract-path`: a populated `/etc/ssl/certs/ca-certificates.crt` (the `ca-certificates` package).
 - Optional: **Docker CLI** for Docker Hub credential-store cleanup. If Docker CLI is missing, the cleanup step is skipped.
 
 ### Options
 
 | Option | Required | Description |
 |--------|----------|-------------|
-| `--use-cert <path>` | **Yes** | Path to an existing PEM/CRT file. |
-| `--package npm\|python\|huggingface\|all` | No (default: **all**) | What to configure. |
-| `--cert-name <name>` | No (default: `package-route-custom-ca`) | Base name for the file installed under `/usr/local/share/ca-certificates/<name>.crt` (not a Keychain/subject pattern). |
+| `--extract-path <path>` | Yes* | Directory **under each user's home** where **package-route.pem** is written: `~/<path with leading / stripped>/package-route.pem` (e.g. `opt/certs` → `~/opt/certs/...`). Must not contain `..`. |
+| `--use-cert <path>` | Yes* | Use this existing PEM file instead of copying the system bundle. Relative paths are made absolute. Cannot be used with `--extract-path`. |
+| `--package npm\|python\|huggingface\|all` | No (default: **all**) | **npm** (Node only), **python** (Python TLS, no Hugging Face vars), **huggingface** (Python TLS + `HF_HUB_*`), **all**. |
 | `-h`, `--help` | — | Usage. |
+
+\* Use **either** `--extract-path` **or** `--use-cert`, not both and not neither. Paths must not contain `"`, `$`, backticks, backslashes or newlines, because they are written inside double quotes in the rc files.
 
 ### Examples
 
 ```bash
-sudo ./install_certs_debian_ubuntu.sh --use-cert /tmp/company-ca.pem
-sudo ./install_certs_debian_ubuntu.sh --use-cert /tmp/company-ca.pem --package npm
-sudo ./install_certs_debian_ubuntu.sh --use-cert /tmp/company-ca.pem --package huggingface
-sudo ./install_certs_debian_ubuntu.sh --use-cert /tmp/company-ca.pem --cert-name my-org-ca
+sudo ./install_certs_debian_ubuntu.sh --extract-path certs
+sudo ./install_certs_debian_ubuntu.sh --package npm --extract-path /opt/certs
+sudo ./install_certs_debian_ubuntu.sh --package huggingface --extract-path certs
+sudo ./install_certs_debian_ubuntu.sh --use-cert /opt/certs/company-ca.pem
 ```
 
 ### Validation: validate_certs_debian_ubuntu.sh
 
-**`--expected-subject` is required.** Checks PEM paths from the current user’s `~/.bashrc` / `~/.zshrc` and, when present, **`/etc/profile.d/package-route-certs.sh`** (`NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE`). With **`--all-users`** (root only), validates `/home/*` users’ rc files.
+**`--expected-subject` is required.** For the current user (or every configured user with **`--all-users`**, root only), across `~/.bashrc` and `~/.zshrc`, it checks that:
+
+- at least one certificate env var is exported;
+- `NODE_EXTRA_CA_CERTS` comes with `NODE_USE_SYSTEM_CA=1`;
+- `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE` come together with `UV_NATIVE_TLS=true` and `UV_SYSTEM_CERTS=true`;
+- `HF_HUB_DISABLE_XET` comes with `HF_HUB_ETAG_TIMEOUT` and `HF_HUB_DOWNLOAD_TIMEOUT`;
+- every `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` and `SSL_CERT_FILE` path is a valid PEM containing a cert whose subject matches `--expected-subject` (case-insensitive substring; spaces around `=` are ignored, so `O=Example` matches OpenSSL 3's `O = Example`).
 
 ```bash
 ./validate_certs_debian_ubuntu.sh --expected-subject "O=Example"
 sudo ./validate_certs_debian_ubuntu.sh --all-users --expected-subject "O=Example"
 ```
+
+Exit code: 0 if all checks pass, 1 if any check fails.
+
+### Testing
+
+`./testing/test_install_certs_debian_ubuntu.sh` runs the install and validate scripts in Docker containers (Ubuntu 22.04 and Debian 12). `./testing/test_install_certs_rhel.sh` does the same for the RHEL script on UBI 9 and Amazon Linux 2023. Both are wrappers around `./testing/test_install_certs_linux.sh [debian|rhel|all]`, which runs everything (default `all`). It needs Docker and no root on the host. It creates a lab CA and several users, then covers argument handling, per-user export, `--package` selection, idempotent re-install, stale-value replacement, symlinked rc files, `--use-cert`, the legacy `profile.d` cleanup, and the validators (success, subject mismatch and each broken-config case). Behind a TLS-intercepting proxy, set `LINUX_TEST_APT_OPTS='-o Acquire::https::Verify-Peer=false'` for local runs.
+
+---
+
+## Linux (RHEL family): install_certs_rhel.sh
+
+### Overview
+
+`install_certs_rhel.sh` is the RHEL-family twin of `install_certs_debian_ubuntu.sh` for **Node/npm** and **Python**: RHEL, CentOS, Fedora, Rocky, AlmaLinux, Oracle Linux and Amazon Linux. It has the same options, per-user behaviour, environment variables and Docker Hub cleanup, with two differences:
+
+- The system CA bundle it copies for `--extract-path` is `/etc/pki/tls/certs/ca-bundle.crt` (falling back to `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`), which `update-ca-trust` generates from the distribution roots plus anchors in `/etc/pki/ca-trust/source/anchors/`.
+- There is no legacy `profile.d` cleanup, because this script never shipped one.
+
+It never modifies the system trust store. For **JVM** clients on RHEL (Maven, Gradle, sbt, Ivy) use [`install_certs_jvm_rhel.sh`](#rhel-jvm-install_certs_jvm_rhelsh) instead.
+
+### Requirements
+
+- **RHEL-family Linux** (script checks `ID` / `ID_LIKE` in `/etc/os-release`).
+- **Root** (`sudo`).
+- **`openssl`**, **`getent`** and **`runuser`** (util-linux) or **`sudo`** on `PATH`. Minimal container images such as Amazon Linux 2023 may need `dnf install util-linux`.
+- With `--extract-path`: a populated system CA bundle (the `ca-certificates` package).
+- Optional: **Docker CLI** for Docker Hub credential-store cleanup.
+
+### Options and examples
+
+Options are identical to those of `install_certs_debian_ubuntu.sh` (see the Debian/Ubuntu section above): `--extract-path` or `--use-cert` (exactly one), `--package npm|python|huggingface|all`, and `--help`.
+
+```bash
+sudo ./install_certs_rhel.sh --extract-path certs
+sudo ./install_certs_rhel.sh --package python --extract-path /opt/certs
+sudo ./install_certs_rhel.sh --use-cert /opt/certs/company-ca.pem
+```
+
+### Validation: validate_certs_rhel.sh
+
+Same checks and options as `validate_certs_debian_ubuntu.sh`; only the OS hint differs.
+
+```bash
+./validate_certs_rhel.sh --expected-subject "O=Example"
+sudo ./validate_certs_rhel.sh --all-users --expected-subject "O=Example"
+```
+
+### Testing
+
+```bash
+./testing/test_install_certs_rhel.sh
+```
+
+Runs `install_certs_rhel.sh` and `validate_certs_rhel.sh` in Docker on UBI 9 and Amazon Linux 2023 (the host needs Docker, not root). It runs the same scenarios as the Debian/Ubuntu test, plus checks specific to this script:
+
+- The other family's installer (`install_certs_debian_ubuntu.sh`) refuses to run on RHEL.
+- The PEM falls back to `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` when `/etc/pki/tls/certs/ca-bundle.crt` is missing.
+- With no system bundle at all, `--extract-path` fails with a clear message and writes nothing, while `--use-cert` still works.
+- A CA added with `update-ca-trust` ends up in the exported PEM (checked with `openssl verify`).
+- The install completes when `loginctl` fails and `SUDO_USER` is unset, because Docker cleanup is best effort.
 
 ---
 
@@ -814,6 +901,8 @@ On **push** and **pull request** to `main` or `master`, GitHub Actions runs:
 | Test (macOS JVM) | `macos-latest` | `sudo ./testing/test_install_certs_jvm_macos.sh` |
 | Test (Windows) | `windows-latest` | `./testing/test_install_certs_windows.ps1` (PowerShell) |
 | Test (Windows JVM) | `windows-latest` | `./testing/test_install_certs_jvm_windows.ps1` (PowerShell) |
+| Test (Linux Debian/Ubuntu) | `ubuntu-latest` | `./testing/test_install_certs_debian_ubuntu.sh` (Docker: Ubuntu 22.04, Debian 12; install + validate) |
+| Test (Linux RHEL) | `ubuntu-latest` | `./testing/test_install_certs_rhel.sh` (Docker: UBI 9, Amazon Linux 2023; install + validate) |
 | Test (Linux JVM) | `ubuntu-latest` | `./testing/test_install_certs_jvm_linux.sh` |
 
-There is no CI job for the Debian/Ubuntu scripts in this workflow.
+Every job installs with the script under test and then runs the matching validator, so a validator that stops matching an installer fails CI.

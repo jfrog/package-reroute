@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # (c) JFrog Ltd. (2026)
-# Validate certificate installation after install_certs_debian_ubuntu.sh:
-# PEM file(s) exist and are valid; require subject match on each checked path.
-# Also checks /etc/profile.d/package-route-certs.sh when present.
+# Validate the certificate installation done by install_certs_debian_ubuntu.sh.
+# For each checked user: the shell rc file (~/.bashrc or ~/.zshrc) exports the cert env vars together with
+# their companion vars, and every PEM those vars point at exists, is valid and contains a cert whose subject
+# matches --expected-subject.
 #
 # Run:
 #   bash validate_certs_debian_ubuntu.sh --expected-subject "O=Example"
@@ -14,8 +15,8 @@ set -euo pipefail
 
 ALL_USERS=0
 EXPECTED_SUBJECT=""
-
-PROFILED_FILE="/etc/profile.d/package-route-certs.sh"
+MIN_USER_UID=1000
+MAX_USER_UID=65533
 
 usage() {
     cat <<EOF
@@ -23,11 +24,18 @@ Usage:
   $0 --expected-subject <substring> [--all-users]
 
 Options:
-  --expected-subject <substring>   Required. Case-insensitive match against openssl -subject (any cert in PEM/bundle).
-  --all-users                      Validate /home/* users' ~/.bashrc and ~/.zshrc (requires root).
+  --expected-subject <substring>   Required. Case-insensitive substring of a certificate subject, e.g. "O=Example".
+                                   At least one cert in every referenced PEM/bundle must match.
+  --all-users                      Validate every user the installer configures (UID ${MIN_USER_UID}-${MAX_USER_UID}
+                                   with a home directory and a login shell). Requires root.
   -h, --help                       Show this help
 
-Also validates $PROFILED_FILE when it exists (NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE, SSL_CERT_FILE).
+Checks per user, across ~/.bashrc and ~/.zshrc:
+  - at least one certificate env var is exported
+  - NODE_EXTRA_CA_CERTS comes with NODE_USE_SYSTEM_CA=1
+  - REQUESTS_CA_BUNDLE / SSL_CERT_FILE come together with UV_NATIVE_TLS=true and UV_SYSTEM_CERTS=true
+  - HF_HUB_DISABLE_XET comes with HF_HUB_ETAG_TIMEOUT and HF_HUB_DOWNLOAD_TIMEOUT
+  - every NODE_EXTRA_CA_CERTS / REQUESTS_CA_BUNDLE / SSL_CERT_FILE path is a valid PEM with a matching subject
 EOF
 }
 
@@ -63,55 +71,67 @@ parse_args() {
 
 FAIL=0
 
+fail() {
+    echo "  FAIL: $1"
+    FAIL=$((FAIL + 1))
+}
+
+# OpenSSL 3 prints "O = Example", OpenSSL 1.x and LibreSSL print "/O=Example". Compare with the spaces around "=" removed.
+normalize() {
+    sed -E 's/[[:space:]]*=[[:space:]]*/=/g'
+}
+
+# Check that path exists and openssl accepts it as PEM (single cert or bundle) with a matching subject.
 validate_pem() {
     local path="$1"
     if [[ ! -f "$path" ]]; then
-        echo "  FAIL: file does not exist: $path"
-        return 1
+        fail "file does not exist: $path"
+        return 0
     fi
-    if ! openssl x509 -in "$path" -noout 2>/dev/null; then
-        if ! awk '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/{print}' "$path" 2>/dev/null | openssl x509 -noout 2>/dev/null; then
-            echo "  FAIL: not a valid PEM certificate (or bundle): $path"
-            return 1
-        fi
+    # crl2pkcs7 + pkcs7 -print_certs dumps every cert subject in one openssl pipeline, which is much faster than
+    # walking a full system bundle (~140 certs) with one openssl process per cert.
+    local subjects
+    subjects=$(openssl crl2pkcs7 -nocrl -certfile "$path" 2>/dev/null | openssl pkcs7 -print_certs -noout 2>/dev/null || true)
+    if [[ -z "$subjects" ]]; then
+        fail "not a valid PEM certificate (or bundle): $path"
+        return 0
     fi
-    local content rest block subject found=0
-    content=$(cat "$path")
-    rest="$content"
-    while [[ "$rest" == *"-----BEGIN CERTIFICATE-----"* ]]; do
-        rest="${rest#*-----BEGIN CERTIFICATE-----}"
-        rest="-----BEGIN CERTIFICATE-----${rest}"
-        block="${rest%%-----END CERTIFICATE-----*}-----END CERTIFICATE-----"
-        subject=""
-        subject=$( (printf '%s' "$block" | openssl x509 -noout -subject 2>/dev/null) || true )
-        if [[ -n "$subject" ]] && echo "$subject" | grep -qi "$EXPECTED_SUBJECT"; then
-            found=1
-            break
-        fi
-        rest="${rest#*-----END CERTIFICATE-----}"
-    done
-    if [[ $found -eq 0 ]]; then
-        echo "  FAIL: no cert in $path has subject matching: $EXPECTED_SUBJECT"
-        return 1
+    # Capture first: grep -q closing the pipe early would trip pipefail and report a false mismatch.
+    local normalized needle
+    normalized=$(printf '%s\n' "$subjects" | grep -i '^subject=' | normalize || true)
+    needle=$(printf '%s' "$EXPECTED_SUBJECT" | normalize)
+    if ! grep -qiF -- "$needle" <<< "$normalized"; then
+        fail "no cert in $path has subject matching: $EXPECTED_SUBJECT"
+        return 0
     fi
     echo "  OK: valid PEM at $path"
-    return 0
 }
 
-get_export_path() {
-    local f="$1" var="$2" expand_home="${3:-}"
-    local line path
-    [[ ! -f "$f" ]] && echo "" && return 0
-    line=$(grep -E "^export ${var}=" "$f" 2>/dev/null | head -1) || true
-    [[ -z "$line" ]] && echo "" && return 0
-    path=$(echo "$line" | sed -E "s/^export ${var}=//" | sed -E 's/^["'\'']//;s/["'\'']$//')
-    if [[ -n "$expand_home" && "$path" == "~"* ]]; then
-        path="${expand_home}${path#\~}"
+# Read the first "export VAR=..." from a file; strip quotes and expand a leading ~.
+get_export_value() {
+    local f="$1" var="$2" home="$3"
+    local line value
+    line=$(grep -m1 -E "^export ${var}=" "$f" 2>/dev/null) || true
+    [[ -z "$line" ]] && return 0
+    value=$(printf '%s' "$line" | sed -E "s/^export ${var}=//" | sed -E 's/^["'\'']//;s/["'\'']$//')
+    if [[ "$value" == "~"* ]]; then
+        value="${home}${value#\~}"
     fi
-    echo "$path"
+    printf '%s' "$value"
 }
 
-# Pipe-delimited list of paths already checked in this block (paths should not contain |).
+require_export() {
+    local rc="$1" home="$2" var="$3" expected="$4" because="$5"
+    local actual
+    actual=$(get_export_value "$rc" "$var" "$home")
+    if [[ -z "$actual" ]]; then
+        fail "$rc: $var is missing (expected with $because)"
+    elif [[ -n "$expected" && "$actual" != "$expected" ]]; then
+        fail "$rc: $var is '$actual', expected '$expected'"
+    fi
+}
+
+# Pipe-delimited list of PEM paths already validated for the current user.
 DEDUPE="|"
 
 validate_path_deduped() {
@@ -119,51 +139,70 @@ validate_path_deduped() {
     [[ -z "$path" ]] && return 0
     [[ "$DEDUPE" == *"|${path}|"* ]] && return 0
     DEDUPE="${DEDUPE}${path}|"
-    if ! validate_pem "$path"; then
-        FAIL=$((FAIL + 1))
-    fi
+    validate_pem "$path"
 }
 
-validate_from_rc_files() {
+# Validates one rc file. Prints nothing and returns 1 when the file exports no certificate env var.
+validate_rc_file() {
+    local rc="$1" home="$2"
+    local node req ssl hf
+    node=$(get_export_value "$rc" "NODE_EXTRA_CA_CERTS" "$home")
+    req=$(get_export_value "$rc" "REQUESTS_CA_BUNDLE" "$home")
+    ssl=$(get_export_value "$rc" "SSL_CERT_FILE" "$home")
+    hf=$(get_export_value "$rc" "HF_HUB_DISABLE_XET" "$home")
+
+    if [[ -z "$node" && -z "$req" && -z "$ssl" && -z "$hf" ]]; then
+        return 1
+    fi
+
+    echo "  Checking $rc ..."
+    if [[ -n "$node" ]]; then
+        require_export "$rc" "$home" "NODE_USE_SYSTEM_CA" "1" "NODE_EXTRA_CA_CERTS"
+        validate_path_deduped "$node"
+    fi
+    if [[ -n "$req" || -n "$ssl" ]]; then
+        require_export "$rc" "$home" "REQUESTS_CA_BUNDLE" "" "SSL_CERT_FILE"
+        require_export "$rc" "$home" "SSL_CERT_FILE" "" "REQUESTS_CA_BUNDLE"
+        require_export "$rc" "$home" "UV_NATIVE_TLS" "true" "the Python TLS vars"
+        require_export "$rc" "$home" "UV_SYSTEM_CERTS" "true" "the Python TLS vars"
+        validate_path_deduped "$req"
+        validate_path_deduped "$ssl"
+    fi
+    if [[ -n "$hf" ]]; then
+        require_export "$rc" "$home" "HF_HUB_ETAG_TIMEOUT" "" "HF_HUB_DISABLE_XET"
+        require_export "$rc" "$home" "HF_HUB_DOWNLOAD_TIMEOUT" "" "HF_HUB_DISABLE_XET"
+    fi
+    return 0
+}
+
+validate_user() {
     local label="$1" home="$2"
-    shift 2
-    local rc_files=("$@")
-    local any=0
-
+    local rc found=0
     DEDUPE="|"
-    for rc in "${rc_files[@]}"; do
+    echo "  Checking $label ..."
+    for rc in "$home/.bashrc" "$home/.zshrc"; do
         [[ -f "$rc" ]] || continue
-        any=1
-        validate_path_deduped "$(get_export_path "$rc" "NODE_EXTRA_CA_CERTS" "$home")"
-        validate_path_deduped "$(get_export_path "$rc" "REQUESTS_CA_BUNDLE" "$home")"
-        validate_path_deduped "$(get_export_path "$rc" "SSL_CERT_FILE" "$home")"
+        if validate_rc_file "$rc" "$home"; then
+            found=1
+        fi
     done
-
-    if [[ $any -eq 0 ]]; then
-        echo "  SKIP: no rc files found for $label"
-        return 0
-    fi
-
-    if [[ "$DEDUPE" == "|" ]]; then
-        echo "  WARN: no NODE_EXTRA_CA_CERTS, REQUESTS_CA_BUNDLE, or SSL_CERT_FILE in rc files for $label"
+    if [[ "$found" -eq 0 ]]; then
+        fail "$label: no certificate env vars exported in $home/.bashrc or $home/.zshrc (run the install script)"
     fi
 }
 
-validate_profiled() {
-    if [[ ! -f "$PROFILED_FILE" ]]; then
-        echo "  SKIP: $PROFILED_FILE not present"
-        return 0
-    fi
-
-    echo "  Checking $PROFILED_FILE ..."
-    DEDUPE="|"
-    validate_path_deduped "$(get_export_path "$PROFILED_FILE" "NODE_EXTRA_CA_CERTS" "")"
-    validate_path_deduped "$(get_export_path "$PROFILED_FILE" "REQUESTS_CA_BUNDLE" "")"
-    validate_path_deduped "$(get_export_path "$PROFILED_FILE" "SSL_CERT_FILE" "")"
-
-    if [[ "$DEDUPE" == "|" ]]; then
-        echo "  WARN: no expected exports in $PROFILED_FILE"
-    fi
+# Prints "name:home" for every account the installer configures.
+list_target_users() {
+    local name uid home shell
+    while IFS=: read -r name _ uid _ _ home shell; do
+        [[ "$uid" =~ ^[0-9]+$ ]] || continue
+        (( uid >= MIN_USER_UID && uid <= MAX_USER_UID )) || continue
+        [[ -d "$home" ]] || continue
+        case "$shell" in
+            */nologin|*/false) continue ;;
+        esac
+        printf '%s:%s\n' "$name" "$home"
+    done < <(getent passwd)
 }
 
 check_os_hint() {
@@ -178,6 +217,11 @@ check_os_hint() {
 
 main() {
     parse_args "$@"
+
+    if ! command -v openssl >/dev/null 2>&1; then
+        echo "Error: openssl is required but not found." >&2
+        exit 1
+    fi
     check_os_hint
 
     echo "Expected subject (case-insensitive substring): $EXPECTED_SUBJECT"
@@ -188,20 +232,20 @@ main() {
             echo "Error: --all-users requires root. Use: sudo $0 --all-users --expected-subject ..." >&2
             exit 1
         fi
-        echo "Validating profile.d and all users under /home/* ..."
-        validate_profiled
-        for homedir in /home/*; do
-            [[ -d "$homedir" ]] || continue
-            user=$(basename "$homedir")
-            echo "  Checking user $user ..."
-            validate_from_rc_files "user $user" "$homedir" "$homedir/.bashrc" "$homedir/.zshrc"
-        done
+        echo "Validating all users' config and cert paths..."
+        local entry name home users=0
+        while IFS= read -r entry; do
+            IFS=: read -r name home <<< "$entry"
+            validate_user "user $name" "$home"
+            users=$((users + 1))
+        done < <(list_target_users)
+        if [[ "$users" -eq 0 ]]; then
+            fail "no users found (UID ${MIN_USER_UID}-${MAX_USER_UID} with a home directory and a login shell)"
+        fi
     else
-        echo "Validating profile.d and current user rc files ..."
+        echo "Validating current user config (~/.bashrc, ~/.zshrc) and cert path(s)..."
         [[ -z "${HOME:-}" ]] && HOME=$(eval echo "~")
-        validate_profiled
-        echo "  Checking current user ..."
-        validate_from_rc_files "current user" "$HOME" "$HOME/.bashrc" "$HOME/.zshrc"
+        validate_user "current user" "$HOME"
     fi
 
     echo "---------------------------------------------------"
