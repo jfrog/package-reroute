@@ -94,7 +94,7 @@ done
 case "$PACKAGE" in
     npm|python|huggingface|conda|all) ;;
     *)
-        echo "Error: --package must be npm, python, huggingface, or all (got: $PACKAGE)." >&2
+        echo "Error: --package must be npm, python, huggingface, conda, or all (got: $PACKAGE)." >&2
         exit 1
         ;;
 esac
