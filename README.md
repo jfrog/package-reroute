@@ -49,7 +49,7 @@ Environment variables by platform (see each section for details):
 | `SSL_CERT_FILE=<path>` | OpenSSL-backed tools, including Ruby | Set on **Debian/Ubuntu** for **`python`**, **`huggingface`**, or **`all`** to the system CA bundle; on **Windows** for **`python`**, **`huggingface`**, **`ruby`**, or **`all`** to the same PEM as other cert vars (`package-route.pem` or `-UseCert` path) |
 | `CONDA_SSL_VERIFY=<pem>` | **conda** (all versions) | Set when **`conda` or `all`**, always to a **PEM path**. **Never `truststore`** — see [Conda](#conda-conda-micromambamamba-2x-pixi) |
 | `MAMBA_SSL_VERIFY=<pem>` | **micromamba / mamba 2.x** | Set when **`conda` or `all`**. They ignore `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE` and `CONDA_SSL_VERIFY` |
-| `PIXI_TLS_ROOT_CERTS=native` | **pixi** (0.84+) | Set when **`conda` or `all`**: use the OS trust store |
+| `PIXI_TLS_ROOT_CERTS=system` | **pixi** (0.69+) | Set when **`conda` or `all`**: use the OS trust store |
 | `MAMBA_SSL_NO_REVOKE=true` | **micromamba / mamba 2.x** | **Windows only**, **`conda` or `all`**: skips the Schannel revocation check that fails behind SSL inspection |
 | `HF_HUB_DISABLE_XET=1` | Python **huggingface_hub** | Set when **`huggingface` or `all`**: disables XET (not supported with typical MITM / Artifactory redirect flows) |
 | `HF_HUB_ETAG_TIMEOUT=86400` | Python **huggingface_hub** | Set when **`huggingface` or `all`**: ETag check timeout (seconds); reduces spurious failures on slow paths |
@@ -91,13 +91,13 @@ The install scripts configure Conda clients with environment variables only, so 
 |--------|----------------------|--------------------|
 | **conda** (all versions) | `CONDA_SSL_VERIFY` (PEM path) or `REQUESTS_CA_BUNDLE` | `CONDA_SSL_VERIFY=<pem>` |
 | **micromamba / mamba 2.x** | `MAMBA_SSL_VERIFY` (PEM path). They **ignore** `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `CONDA_SSL_VERIFY` | `MAMBA_SSL_VERIFY=<pem>`; Windows also `MAMBA_SSL_NO_REVOKE=true` |
-| **pixi** (0.84+) | `PIXI_TLS_ROOT_CERTS=native` (OS trust store) or `SSL_CERT_FILE` | `PIXI_TLS_ROOT_CERTS=native`; macOS also `SSL_CERT_FILE` if not already set |
+| **pixi** (0.69+) | `PIXI_TLS_ROOT_CERTS=system` (OS trust store) or `SSL_CERT_FILE` | `PIXI_TLS_ROOT_CERTS=system`; macOS also `SSL_CERT_FILE` if not already set |
 
 Per OS:
 
-- **macOS:** `CONDA_SSL_VERIFY`, `MAMBA_SSL_VERIFY`, `PIXI_TLS_ROOT_CERTS=native`, and `SSL_CERT_FILE` (only if absent), all in `~/.zshrc`.
-- **Linux (Debian/Ubuntu):** `CONDA_SSL_VERIFY`, `MAMBA_SSL_VERIFY`, `SSL_CERT_FILE` (all the system bundle `/etc/ssl/certs/ca-certificates.crt`) and `PIXI_TLS_ROOT_CERTS=native`, in `/etc/profile.d/package-route-certs.sh` and the target user's shell rc. There is no generic RHEL script yet; on RHEL-family hosts export the same variables pointing at `/etc/pki/tls/certs/ca-bundle.crt` (after `update-ca-trust`).
-- **Windows:** `CONDA_SSL_VERIFY`, `MAMBA_SSL_VERIFY` (the PEM), `MAMBA_SSL_NO_REVOKE=true` (needed by standalone micromamba, whose Schannel revocation check fails behind SSL inspection) and `PIXI_TLS_ROOT_CERTS=native`, at User scope (`-ExtractPath`) or Machine scope (`-UseCert`).
+- **macOS:** `CONDA_SSL_VERIFY`, `MAMBA_SSL_VERIFY`, `PIXI_TLS_ROOT_CERTS=system`, and `SSL_CERT_FILE` (only if absent), all in `~/.zshrc`.
+- **Linux (Debian/Ubuntu):** `CONDA_SSL_VERIFY`, `MAMBA_SSL_VERIFY`, `SSL_CERT_FILE` (all the system bundle `/etc/ssl/certs/ca-certificates.crt`) and `PIXI_TLS_ROOT_CERTS=system`, in `/etc/profile.d/package-route-certs.sh` and the target user's shell rc. There is no generic RHEL script yet; on RHEL-family hosts export the same variables pointing at `/etc/pki/tls/certs/ca-bundle.crt` (after `update-ca-trust`).
+- **Windows:** `CONDA_SSL_VERIFY`, `MAMBA_SSL_VERIFY` (the PEM), `MAMBA_SSL_NO_REVOKE=true` (needed by standalone micromamba, whose Schannel revocation check fails behind SSL inspection) and `PIXI_TLS_ROOT_CERTS=system`, at User scope (`-ExtractPath`) or Machine scope (`-UseCert`).
 
 **The PEM must be the full trust store.** Clients given a PEM *replace* their default roots, and the redirected hop to Artifactory is served with a public CA chain. A PEM containing only the SASE/inspection CA therefore fails on that second hop. `--extract-path` / `-ExtractPath` exports the full store (public roots + enterprise root + intermediates). With `--use-cert` / `-UseCert` you must supply a full-store bundle; for Netskope include the intermediate as well. On Debian/Ubuntu the system bundle already is the full store.
 
@@ -336,7 +336,7 @@ For **Python TLS** (if `--package` is `python`, `huggingface`, or `all`):
 For **Conda** (if `--package` is `conda` or `all`):
 
 - Add or replace `CONDA_SSL_VERIFY` and `MAMBA_SSL_VERIFY` so they point at the selected cert path (the full Keychain export with `--extract-path`).
-- Ensure `PIXI_TLS_ROOT_CERTS=native`.
+- Ensure `PIXI_TLS_ROOT_CERTS=system`.
 - Add `SSL_CERT_FILE` pointing at the selected cert path **only if not already set** (pixi on macOS needs it; an existing value is left alone).
 
 For **Hugging Face Hub** (if `--package` is `huggingface` or `all`):
@@ -493,7 +493,7 @@ The same matrix runs on every push and pull request via `.github/workflows/ci.ym
 | Option | Required | Description |
 |--------|----------|-------------|
 | `--use-cert <path>` | **Yes** | Path to an existing PEM/CRT file. |
-| `--package npm\|python\|huggingface\|conda\|all` | No (default: **all**) | What to configure. `conda` / `all` write `CONDA_SSL_VERIFY`, `MAMBA_SSL_VERIFY`, `SSL_CERT_FILE` (all = system bundle) and `PIXI_TLS_ROOT_CERTS=native`. |
+| `--package npm\|python\|huggingface\|conda\|all` | No (default: **all**) | What to configure. `conda` / `all` write `CONDA_SSL_VERIFY`, `MAMBA_SSL_VERIFY`, `SSL_CERT_FILE` (all = system bundle) and `PIXI_TLS_ROOT_CERTS=system`. |
 | `--cert-name <name>` | No (default: `package-route-custom-ca`) | Base name for the file installed under `/usr/local/share/ca-certificates/<name>.crt` (not a Keychain/subject pattern). |
 | `-h`, `--help` | — | Usage. |
 

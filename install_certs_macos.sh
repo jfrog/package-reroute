@@ -28,7 +28,7 @@
 #   User's .zshrc gets these env vars (pointing at the PEM file):
 #     NODE_USE_SYSTEM_CA=1, NODE_EXTRA_CA_CERTS, UV_NATIVE_TLS=true,
 #     UV_SYSTEM_CERTS=true, REQUESTS_CA_BUNDLE,
-#     (for conda / all) CONDA_SSL_VERIFY, MAMBA_SSL_VERIFY, PIXI_TLS_ROOT_CERTS=native,
+#     (for conda / all) CONDA_SSL_VERIFY, MAMBA_SSL_VERIFY, PIXI_TLS_ROOT_CERTS=system,
 #     and SSL_CERT_FILE if not already set. NEVER CONDA_SSL_VERIFY=truststore.
 #     (for huggingface / all) HF_HUB_DISABLE_XET, HF_HUB_ETAG_TIMEOUT, HF_HUB_DOWNLOAD_TIMEOUT
 #
@@ -258,12 +258,12 @@ add_exports_to_file() {
         fi
     fi
     if do_conda; then
-        # conda (all versions) and micromamba/mamba 2.x take a PEM path; pixi 0.84+ reads the OS store.
+        # conda (all versions) and micromamba/mamba 2.x take a PEM path; pixi 0.69+ reads the OS store.
         # The PEM must be the FULL trust store: these clients replace their default roots, and the
         # redirect hop to Artifactory is served with a public chain. Never "truststore" (breaks conda < 23.11).
         ensure_export_quoted "$f" "CONDA_SSL_VERIFY" "$cert_path"
         ensure_export_quoted "$f" "MAMBA_SSL_VERIFY" "$cert_path"
-        ensure_export "$f" "PIXI_TLS_ROOT_CERTS" "native"
+        ensure_export "$f" "PIXI_TLS_ROOT_CERTS" "system"
         # pixi (rustls) on macOS needs SSL_CERT_FILE; do not override an existing value.
         if [ -z "$(get_export_path "$f" "SSL_CERT_FILE" "$(dirname "$f")")" ]; then
             echo "export SSL_CERT_FILE=\"$cert_path\"" >> "$f"

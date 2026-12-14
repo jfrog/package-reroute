@@ -27,7 +27,7 @@
 #   - Python TLS: REQUESTS_CA_BUNDLE, SSL_CERT_FILE (python / huggingface / all)
 #   - Hugging Face Hub: HF_HUB_* (huggingface or all)
 #   - Conda clients (conda, micromamba/mamba 2.x, pixi): CONDA_SSL_VERIFY, MAMBA_SSL_VERIFY,
-#     SSL_CERT_FILE (system bundle = full trust store), PIXI_TLS_ROOT_CERTS=native (conda or all).
+#     SSL_CERT_FILE (system bundle = full trust store), PIXI_TLS_ROOT_CERTS=system (conda or all).
 #     Never CONDA_SSL_VERIFY=truststore.
 #   - Best-effort Docker Hub credential cleanup for the target user
 #   - New terminals should pick up the env vars automatically
@@ -217,7 +217,7 @@ write_profiled() {
             echo "export CONDA_SSL_VERIFY=\"$SYSTEM_CA_BUNDLE\""
             echo "export MAMBA_SSL_VERIFY=\"$SYSTEM_CA_BUNDLE\""
             echo "export SSL_CERT_FILE=\"$SYSTEM_CA_BUNDLE\""
-            echo "export PIXI_TLS_ROOT_CERTS=native"
+            echo "export PIXI_TLS_ROOT_CERTS=system"
             echo
         fi
         if do_huggingface; then
@@ -338,7 +338,7 @@ update_user_shell_rc() {
         ensure_export_in_file "$rc_file" "CONDA_SSL_VERIFY" "$SYSTEM_CA_BUNDLE"
         ensure_export_in_file "$rc_file" "MAMBA_SSL_VERIFY" "$SYSTEM_CA_BUNDLE"
         ensure_export_in_file "$rc_file" "SSL_CERT_FILE" "$SYSTEM_CA_BUNDLE"
-        ensure_export_in_file "$rc_file" "PIXI_TLS_ROOT_CERTS" "native"
+        ensure_export_in_file "$rc_file" "PIXI_TLS_ROOT_CERTS" "system"
     fi
     if do_huggingface; then
         ensure_export_in_file "$rc_file" "HF_HUB_DISABLE_XET" "1"
@@ -437,7 +437,7 @@ print_done() {
         echo "  CONDA_SSL_VERIFY=$SYSTEM_CA_BUNDLE"
         echo "  MAMBA_SSL_VERIFY=$SYSTEM_CA_BUNDLE"
         echo "  SSL_CERT_FILE=$SYSTEM_CA_BUNDLE"
-        echo "  PIXI_TLS_ROOT_CERTS=native"
+        echo "  PIXI_TLS_ROOT_CERTS=system"
         echo
     fi
     if do_huggingface; then

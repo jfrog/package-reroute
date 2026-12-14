@@ -268,7 +268,7 @@ jXKK5iDphL7LcKir6SLHxmyU339SrjNtTpiSBTU=
         [Environment]::SetEnvironmentVariable("HF_HUB_DOWNLOAD_TIMEOUT", $savedHfDl, "Machine")
     }
 
-    # -UseCert -Package conda: CONDA_SSL_VERIFY / MAMBA_SSL_VERIFY = supplied PEM, MAMBA_SSL_NO_REVOKE=true, PIXI_TLS_ROOT_CERTS=native (never "truststore")
+    # -UseCert -Package conda: CONDA_SSL_VERIFY / MAMBA_SSL_VERIFY = supplied PEM, MAMBA_SSL_NO_REVOKE=true, PIXI_TLS_ROOT_CERTS=system (never "truststore")
     try {
         $rConda = Invoke-ScriptAndGetExitCode -ScriptPath $InstallScript -ScriptArguments @("-UseCert", $CertPath, "-Package", "conda")
         $Run++
@@ -280,7 +280,7 @@ jXKK5iDphL7LcKir6SLHxmyU339SrjNtTpiSBTU=
             $mv = [Environment]::GetEnvironmentVariable("MAMBA_SSL_VERIFY", "Machine")
             $nr = [Environment]::GetEnvironmentVariable("MAMBA_SSL_NO_REVOKE", "Machine")
             $pt = [Environment]::GetEnvironmentVariable("PIXI_TLS_ROOT_CERTS", "Machine")
-            if ((Test-SameCertPath $cv $CertPath) -and (Test-SameCertPath $mv $CertPath) -and $nr -eq "true" -and $pt -eq "native") {
+            if ((Test-SameCertPath $cv $CertPath) -and (Test-SameCertPath $mv $CertPath) -and $nr -eq "true" -and $pt -eq "system") {
                 Write-Host "  OK ($Run): -Package conda sets CONDA_SSL_VERIFY, MAMBA_SSL_VERIFY (PEM), MAMBA_SSL_NO_REVOKE, PIXI_TLS_ROOT_CERTS"
                 $script:Pass++
             } else {

@@ -7,7 +7,7 @@
 #   -Package npm|python|huggingface|ruby|conda|all
 #     npm / python / huggingface / ruby / conda / all (all = npm + Python TLS + Ruby + Hugging Face Hub + Conda)
 #     conda: conda, micromamba/mamba 2.x, pixi. Sets CONDA_SSL_VERIFY, MAMBA_SSL_VERIFY (PEM path),
-#     MAMBA_SSL_NO_REVOKE=true, PIXI_TLS_ROOT_CERTS=native. Never CONDA_SSL_VERIFY=truststore.
+#     MAMBA_SSL_NO_REVOKE=true, PIXI_TLS_ROOT_CERTS=system. Never CONDA_SSL_VERIFY=truststore.
 #   -ExtractPath <path>    Directory for the PEM (writes <path>\package-route.pem); relative to each
 #                          user's profile or absolute. Full export of Windows trust stores (Root,
 #                          AuthRoot, and Intermediate CA stores) — system roots, enterprise CAs, and
@@ -349,7 +349,7 @@ function Set-UserEnvRegistryValues {
         Set-ItemProperty -Path $KeyPath -Name "CONDA_SSL_VERIFY" -Value $CertPath -Type String -Force
         Set-ItemProperty -Path $KeyPath -Name "MAMBA_SSL_VERIFY" -Value $CertPath -Type String -Force
         Set-ItemProperty -Path $KeyPath -Name "MAMBA_SSL_NO_REVOKE" -Value "true" -Type String -Force
-        Set-ItemProperty -Path $KeyPath -Name "PIXI_TLS_ROOT_CERTS" -Value "native" -Type String -Force
+        Set-ItemProperty -Path $KeyPath -Name "PIXI_TLS_ROOT_CERTS" -Value "system" -Type String -Force
     }
     if ($DoHuggingface) {
         Set-ItemProperty -Path $KeyPath -Name "HF_HUB_DISABLE_XET" -Value "1" -Type String -Force
@@ -443,7 +443,7 @@ function Set-CurrentUserCertEnvVars {
         [Environment]::SetEnvironmentVariable("CONDA_SSL_VERIFY", $CertPath, "User")
         [Environment]::SetEnvironmentVariable("MAMBA_SSL_VERIFY", $CertPath, "User")
         [Environment]::SetEnvironmentVariable("MAMBA_SSL_NO_REVOKE", "true", "User")
-        [Environment]::SetEnvironmentVariable("PIXI_TLS_ROOT_CERTS", "native", "User")
+        [Environment]::SetEnvironmentVariable("PIXI_TLS_ROOT_CERTS", "system", "User")
     }
     if ($DoHuggingface) {
         [Environment]::SetEnvironmentVariable("HF_HUB_DISABLE_XET", "1", "User")
@@ -471,7 +471,7 @@ function Set-ScopedCertEnvVars {
         [Environment]::SetEnvironmentVariable("CONDA_SSL_VERIFY", $CertPath, $Scope)
         [Environment]::SetEnvironmentVariable("MAMBA_SSL_VERIFY", $CertPath, $Scope)
         [Environment]::SetEnvironmentVariable("MAMBA_SSL_NO_REVOKE", "true", $Scope)
-        [Environment]::SetEnvironmentVariable("PIXI_TLS_ROOT_CERTS", "native", $Scope)
+        [Environment]::SetEnvironmentVariable("PIXI_TLS_ROOT_CERTS", "system", $Scope)
     }
     if ($DoHuggingface) {
         [Environment]::SetEnvironmentVariable("HF_HUB_DISABLE_XET", "1", $Scope)
@@ -566,7 +566,7 @@ if ($certMode -eq "Extract") {
             Write-Host "   + UV_NATIVE_TLS, UV_SYSTEM_CERTS set; REQUESTS_CA_BUNDLE and SSL_CERT_FILE set to $certPath"
         }
         if ((DoRuby) -and -not (DoPythonTls)) { Write-Host "   + SSL_CERT_FILE set to $certPath" }
-        if (DoConda) { Write-Host "   + CONDA_SSL_VERIFY and MAMBA_SSL_VERIFY set to $certPath; MAMBA_SSL_NO_REVOKE=true; PIXI_TLS_ROOT_CERTS=native" }
+        if (DoConda) { Write-Host "   + CONDA_SSL_VERIFY and MAMBA_SSL_VERIFY set to $certPath; MAMBA_SSL_NO_REVOKE=true; PIXI_TLS_ROOT_CERTS=system" }
         if (DoHuggingface) { Write-Host "   + Hugging Face Hub timeouts / HF_HUB_DISABLE_XET set." }
     }
 }
@@ -581,7 +581,7 @@ if ($certMode -eq "UseCert") {
         if (DoHuggingface) { Write-Host "   + HF_HUB_DISABLE_XET and HF Hub timeouts set." }
     }
     if ((DoRuby) -and -not (DoPythonTls)) { Write-Host "   + SSL_CERT_FILE set to $UseCert" }
-    if (DoConda) { Write-Host "   + CONDA_SSL_VERIFY and MAMBA_SSL_VERIFY set to $UseCert; MAMBA_SSL_NO_REVOKE=true; PIXI_TLS_ROOT_CERTS=native" }
+    if (DoConda) { Write-Host "   + CONDA_SSL_VERIFY and MAMBA_SSL_VERIFY set to $UseCert; MAMBA_SSL_NO_REVOKE=true; PIXI_TLS_ROOT_CERTS=system" }
     if ($envScope -eq "Machine") {
         Clear-CertEnvVars -Scope "User" -DoNpm:(DoNpm) -DoPythonTls:(DoPythonTls) -DoRuby:(DoRuby) -DoHuggingface:(DoHuggingface)
         Write-Host "   + Cleared User-level cert vars so Machine settings apply."
