@@ -88,7 +88,7 @@ VARS_PYTHON=(UV_NATIVE_TLS UV_SYSTEM_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE)
 VARS_HF=(HF_HUB_DISABLE_XET HF_HUB_ETAG_TIMEOUT HF_HUB_DOWNLOAD_TIMEOUT)
 
 reset_users() {
-    rm -rf /home/devx/certs /home/devz/certs /home/svc/certs /home/devx/dotfiles
+    rm -rf /opt/pr-certs /home/devx/dotfiles
     rm -f /home/devx/.bashrc /home/devx/.zshrc /home/devz/.bashrc /home/devz/.zshrc /home/svc/.bashrc /home/svc/.zshrc
     chown -R devx:devx /home/devx; chown -R devz:devz /home/devz
 }
@@ -124,16 +124,16 @@ assert_vars_absent() {
 echo "=== $MODE: CLI argument handling ==="
 "$INSTALL" --help | grep -q "Usage:" || fail "--help must print usage"
 expect_fail "Unknown option" "$INSTALL" --unknown
-expect_fail "must be npm, python, huggingface, or all" "$INSTALL" --package foo --extract-path certs
+expect_fail "must be npm, python, huggingface, or all" "$INSTALL" --package foo --extract-path /opt/pr-certs
 expect_fail "either --extract-path or --use-cert" "$INSTALL" --package all
-expect_fail "cannot be used together" "$INSTALL" --use-cert /tmp/ca.pem --extract-path certs
+expect_fail "cannot be used together" "$INSTALL" --use-cert /tmp/ca.pem --extract-path /opt/pr-certs
 expect_fail "path is not a file" "$INSTALL" --use-cert /nonexistent
 expect_fail "Invalid or missing PEM" "$INSTALL" --use-cert /tmp/bad.pem
-expect_fail "must not contain '..'" "$INSTALL" --extract-path ../escape
-expect_fail "must not contain '..'" "$INSTALL" --extract-path a/../../escape
-expect_fail "must name a directory" "$INSTALL" --extract-path /
-expect_fail "must not contain" "$INSTALL" --extract-path 'certs$HOME'
-expect_fail "must be run as root" runuser -u devx -- "$INSTALL" --extract-path certs
+expect_fail "must be an absolute path" "$INSTALL" --extract-path ../escape
+expect_fail "must not contain '..'" "$INSTALL" --extract-path /a/../../escape
+expect_fail "must name a directory" "$INSTALL" --extract-path //
+expect_fail "must not contain" "$INSTALL" --extract-path '/opt/certs$HOME'
+expect_fail "must be run as root" runuser -u devx -- "$INSTALL" --extract-path /opt/pr-certs
 echo "  ok"
 
 echo "=== $MODE: install survives a failing loginctl and no SUDO_USER (docker cleanup is best effort) ==="
@@ -141,37 +141,35 @@ mkdir -p /tmp/fakebin
 printf '#!/bin/sh\nexit 1\n' > /tmp/fakebin/loginctl
 chmod +x /tmp/fakebin/loginctl
 reset_users
-PATH="/tmp/fakebin:$PATH" "$INSTALL" --extract-path certs >/dev/null
-[[ -f /home/devx/certs/package-route.pem ]] || fail "install must complete when loginctl fails"
+PATH="/tmp/fakebin:$PATH" "$INSTALL" --extract-path /opt/pr-certs >/dev/null
+[[ -f /opt/pr-certs/package-route.pem ]] || fail "install must complete when loginctl fails"
 rm -rf /tmp/fakebin
 echo "  ok"
 
 echo "=== $MODE: the other family's installer refuses to run here ==="
-expect_fail "$OTHER_PATTERN" "$OTHER_INSTALL" --extract-path certs
+expect_fail "$OTHER_PATTERN" "$OTHER_INSTALL" --extract-path /opt/pr-certs
 echo "  ok"
 
 # --- extract mode -----------------------------------------------------------------------------------------------
 echo "=== $MODE: --extract-path exports the system bundle per user ==="
-SUDO_USER=devx "$INSTALL" --extract-path certs >/dev/null
-for u in devx devz; do
-    pem="/home/$u/certs/package-route.pem"
-    [[ -f "$pem" ]] || fail "$pem was not created"
-    [[ "$(stat -c %U "$pem")" == "$u" ]] || fail "$pem is not owned by $u"
-    [[ "$(grep -c 'BEGIN CERTIFICATE' "$pem")" -eq "$SYSTEM_COUNT" ]] \
-        || fail "$pem must hold all $SYSTEM_COUNT system certs"
-    [[ "$(sha256sum "$pem" | awk '{print $1}')" == "$SYSTEM_SHA" ]] || fail "$pem must be a copy of the system bundle"
-done
-[[ ! -e /home/svc/certs ]] || fail "nologin user svc must be skipped"
+SUDO_USER=devx "$INSTALL" --extract-path /opt/pr-certs >/dev/null
+pem="/opt/pr-certs/package-route.pem"
+[[ -f "$pem" ]] || fail "$pem was not created"
+[[ "$(grep -c 'BEGIN CERTIFICATE' "$pem")" -eq "$SYSTEM_COUNT" ]] \
+    || fail "$pem must hold all $SYSTEM_COUNT system certs"
+[[ "$(sha256sum "$pem" | awk '{print $1}')" == "$SYSTEM_SHA" ]] || fail "$pem must be a copy of the system bundle"
+runuser -u devz -- test -r "$pem" || fail "$pem must be readable by every user"
+[[ ! -e /home/devx/certs && ! -e /home/devz/certs ]] || fail "nothing may be written under the users' homes"
 rc_devx=/home/devx/.bashrc
 rc_devz=/home/devz/.zshrc
 assert_vars_present "$rc_devx" "${VARS_NODE[@]}" "${VARS_PYTHON[@]}" "${VARS_HF[@]}"
 assert_vars_present "$rc_devz" "${VARS_NODE[@]}" "${VARS_PYTHON[@]}" "${VARS_HF[@]}"
 # useradd copies /etc/skel/.bashrc, so it may exist; a zsh user must not get cert vars there.
 [[ ! -e /home/devz/.bashrc ]] || assert_vars_absent /home/devz/.bashrc "${VARS_NODE[@]}" "${VARS_PYTHON[@]}"
-grep -q 'export NODE_EXTRA_CA_CERTS="/home/devx/certs/package-route.pem"' "$rc_devx" \
-    || fail "devx NODE_EXTRA_CA_CERTS must point at the per-user PEM"
-grep -q 'export REQUESTS_CA_BUNDLE="/home/devz/certs/package-route.pem"' "$rc_devz" \
-    || fail "devz REQUESTS_CA_BUNDLE must point at the per-user PEM"
+grep -q 'export NODE_EXTRA_CA_CERTS="/opt/pr-certs/package-route.pem"' "$rc_devx" \
+    || fail "devx NODE_EXTRA_CA_CERTS must point at the shared PEM"
+grep -q 'export REQUESTS_CA_BUNDLE="/opt/pr-certs/package-route.pem"' "$rc_devz" \
+    || fail "devz REQUESTS_CA_BUNDLE must point at the shared PEM"
 [[ "$(stat -c %U "$rc_devx")" == "devx" ]] || fail "$rc_devx must be owned by devx"
 [[ "$(sha256sum "$SYSTEM_BUNDLE" | awk '{print $1}')" == "$SYSTEM_SHA" ]] \
     || fail "installer must not modify the system trust store"
@@ -193,7 +191,7 @@ echo "  ok"
 
 echo "=== $MODE: validator catches broken configuration ==="
 cp "$rc_devx" /tmp/rc.devx.good
-sed -i 's|^export NODE_EXTRA_CA_CERTS=.*|export NODE_EXTRA_CA_CERTS="/home/devx/certs/missing.pem"|' "$rc_devx"
+sed -i 's|^export NODE_EXTRA_CA_CERTS=.*|export NODE_EXTRA_CA_CERTS="/opt/pr-certs/missing.pem"|' "$rc_devx"
 expect_fail "file does not exist" runuser -u devx -- env HOME=/home/devx "$VALIDATE" --expected-subject "Lab CA Linux"
 cp /tmp/rc.devx.good "$rc_devx"
 sed -i '/^export NODE_USE_SYSTEM_CA=/d' "$rc_devx"
@@ -205,7 +203,7 @@ cp /tmp/rc.devx.good "$rc_devx"
 sed -i '/^export HF_HUB_ETAG_TIMEOUT=/d' "$rc_devx"
 expect_fail "HF_HUB_ETAG_TIMEOUT is missing" runuser -u devx -- env HOME=/home/devx "$VALIDATE" --expected-subject "Lab CA Linux"
 cp /tmp/rc.devx.good "$rc_devx"
-printf 'this is not a certificate\n' > /home/devx/certs/package-route.pem
+printf 'this is not a certificate\n' > /opt/pr-certs/package-route.pem
 expect_fail "not a valid PEM" runuser -u devx -- env HOME=/home/devx "$VALIDATE" --expected-subject "Lab CA Linux"
 : > "$rc_devx"
 expect_fail "no certificate env vars exported" runuser -u devx -- env HOME=/home/devx "$VALIDATE" --expected-subject "Lab CA Linux"
@@ -213,12 +211,12 @@ echo "  ok"
 
 echo "=== $MODE: re-install is idempotent, replaces stale values and keeps rc content ==="
 reset_users
-SUDO_USER=devx "$INSTALL" --extract-path certs >/dev/null
+SUDO_USER=devx "$INSTALL" --extract-path /opt/pr-certs >/dev/null
 printf 'alias keepme="echo kept"\n' >> "$rc_devx"
 sed -i 's|^export NODE_EXTRA_CA_CERTS=.*|export NODE_EXTRA_CA_CERTS="/old/stale.pem"|' "$rc_devx"
-SUDO_USER=devx "$INSTALL" --extract-path certs >/dev/null
+SUDO_USER=devx "$INSTALL" --extract-path /opt/pr-certs >/dev/null
 assert_vars_present "$rc_devx" "${VARS_NODE[@]}" "${VARS_PYTHON[@]}" "${VARS_HF[@]}"
-grep -q 'export NODE_EXTRA_CA_CERTS="/home/devx/certs/package-route.pem"' "$rc_devx" \
+grep -q 'export NODE_EXTRA_CA_CERTS="/opt/pr-certs/package-route.pem"' "$rc_devx" \
     || fail "stale NODE_EXTRA_CA_CERTS must be replaced, not appended"
 grep -q 'alias keepme=' "$rc_devx" || fail "unrelated rc content must be preserved"
 echo "  ok"
@@ -229,40 +227,42 @@ mkdir -p /home/devx/dotfiles
 printf '# dotfiles bashrc\n' > /home/devx/dotfiles/bashrc
 ln -s /home/devx/dotfiles/bashrc /home/devx/.bashrc
 chown -R devx:devx /home/devx/dotfiles
-SUDO_USER=devx "$INSTALL" --extract-path certs >/dev/null
+SUDO_USER=devx "$INSTALL" --extract-path /opt/pr-certs >/dev/null
 [[ -L /home/devx/.bashrc ]] || fail ".bashrc symlink was replaced by a regular file"
 assert_vars_present /home/devx/dotfiles/bashrc "${VARS_NODE[@]}"
 echo "  ok"
 
 echo "=== $MODE: --package selects the env vars ==="
 reset_users
-SUDO_USER=devx "$INSTALL" --package npm --extract-path certs >/dev/null
+SUDO_USER=devx "$INSTALL" --package npm --extract-path /opt/pr-certs >/dev/null
 assert_vars_present "$rc_devx" "${VARS_NODE[@]}"
 assert_vars_absent "$rc_devx" "${VARS_PYTHON[@]}" "${VARS_HF[@]}"
 "$VALIDATE" --all-users --expected-subject "Lab CA Linux" >/dev/null
 reset_users
-SUDO_USER=devx "$INSTALL" --package python --extract-path certs >/dev/null
+SUDO_USER=devx "$INSTALL" --package python --extract-path /opt/pr-certs >/dev/null
 assert_vars_present "$rc_devx" "${VARS_PYTHON[@]}"
 assert_vars_absent "$rc_devx" "${VARS_NODE[@]}" "${VARS_HF[@]}"
 "$VALIDATE" --all-users --expected-subject "Lab CA Linux" >/dev/null
 reset_users
-SUDO_USER=devx "$INSTALL" --package huggingface --extract-path certs >/dev/null
+SUDO_USER=devx "$INSTALL" --package huggingface --extract-path /opt/pr-certs >/dev/null
 assert_vars_present "$rc_devx" "${VARS_PYTHON[@]}" "${VARS_HF[@]}"
 assert_vars_absent "$rc_devx" "${VARS_NODE[@]}"
 "$VALIDATE" --all-users --expected-subject "Lab CA Linux" >/dev/null
 echo "  ok"
 
-echo "=== $MODE: --extract-path accepts an absolute-looking path under the home ==="
+echo "=== $MODE: --extract-path / --use-cert must be absolute ==="
 reset_users
-SUDO_USER=devx "$INSTALL" --extract-path /opt/certs/ >/dev/null
-[[ -f /home/devx/opt/certs/package-route.pem ]] || fail "--extract-path /opt/certs/ must write ~/opt/certs/package-route.pem"
+expect_fail "extract-path must be an absolute path" "$INSTALL" --extract-path certs
+expect_fail "use-cert must be an absolute path" "$INSTALL" --use-cert ca.pem
+SUDO_USER=devx "$INSTALL" --extract-path /opt/pr-certs/ >/dev/null
+[[ -f /opt/pr-certs/package-route.pem ]] || fail "--extract-path /opt/pr-certs/ must write /opt/pr-certs/package-route.pem"
 echo "  ok"
 
 echo "=== $MODE: --use-cert points env vars at the file and extracts nothing ==="
 reset_users
-(cd /tmp && SUDO_USER=devx "$INSTALL" --use-cert ca.pem >/dev/null)
-[[ ! -e /home/devx/certs && ! -e /home/devz/certs ]] || fail "--use-cert must not export a bundle"
-grep -q 'export NODE_EXTRA_CA_CERTS="/tmp/ca.pem"' "$rc_devx" || fail "relative --use-cert must become an absolute path"
+SUDO_USER=devx "$INSTALL" --use-cert /tmp/ca.pem >/dev/null
+[[ ! -e /opt/pr-certs && ! -e /home/devx/certs ]] || fail "--use-cert must not export a bundle"
+grep -q 'export NODE_EXTRA_CA_CERTS="/tmp/ca.pem"' "$rc_devx" || fail "devx must point at --use-cert"
 grep -q 'export REQUESTS_CA_BUNDLE="/tmp/ca.pem"' "$rc_devz" || fail "devz must point at --use-cert"
 "$VALIDATE" --all-users --expected-subject "Lab CA Linux" >/dev/null
 [[ "$(sha256sum "$SYSTEM_BUNDLE" | awk '{print $1}')" == "$SYSTEM_SHA" ]] \
@@ -274,10 +274,10 @@ if [[ "$MODE" == "debian" ]]; then
     reset_users
     printf '# Managed by install_certs_debian_ubuntu.sh\nexport NODE_EXTRA_CA_CERTS="/old"\n' \
         > /etc/profile.d/package-route-certs.sh
-    SUDO_USER=devx "$INSTALL" --extract-path certs >/dev/null
+    SUDO_USER=devx "$INSTALL" --extract-path /opt/pr-certs >/dev/null
     [[ ! -e /etc/profile.d/package-route-certs.sh ]] || fail "managed legacy profile.d file must be removed"
     printf '# hand written\n' > /etc/profile.d/package-route-certs.sh
-    SUDO_USER=devx "$INSTALL" --extract-path certs >/dev/null
+    SUDO_USER=devx "$INSTALL" --extract-path /opt/pr-certs >/dev/null
     [[ -e /etc/profile.d/package-route-certs.sh ]] || fail "unmanaged profile.d file must be left alone"
     echo "  ok"
 fi
@@ -289,8 +289,8 @@ if [[ "$MODE" == "rhel" ]]; then
     echo "=== $MODE: falls back to the extracted bundle when ca-bundle.crt is missing ==="
     reset_users
     mv "$COMPAT_BUNDLE" /tmp/ca-bundle.crt.saved
-    SUDO_USER=devx "$INSTALL" --extract-path certs >/dev/null
-    [[ "$(sha256sum /home/devx/certs/package-route.pem | awk '{print $1}')" == "$(sha256sum "$TLS_BUNDLE" | awk '{print $1}')" ]] \
+    SUDO_USER=devx "$INSTALL" --extract-path /opt/pr-certs >/dev/null
+    [[ "$(sha256sum /opt/pr-certs/package-route.pem | awk '{print $1}')" == "$(sha256sum "$TLS_BUNDLE" | awk '{print $1}')" ]] \
         || fail "fallback must copy $TLS_BUNDLE"
     "$VALIDATE" --all-users --expected-subject "Lab CA Linux" >/dev/null
     echo "  ok"
@@ -298,8 +298,8 @@ if [[ "$MODE" == "rhel" ]]; then
     echo "=== $MODE: fails clearly when no system bundle exists ==="
     reset_users
     mv "$TLS_BUNDLE" /tmp/tls-ca-bundle.pem.saved
-    expect_fail "system CA bundle not found or empty" "$INSTALL" --extract-path certs
-    [[ ! -e /home/devx/certs ]] || fail "nothing may be written when the bundle is missing"
+    expect_fail "system CA bundle not found or empty" "$INSTALL" --extract-path /opt/pr-certs
+    [[ ! -e /opt/pr-certs ]] || fail "nothing may be written when the bundle is missing"
     # --use-cert does not need the system bundle
     "$INSTALL" --use-cert /tmp/ca.pem >/dev/null
     mv /tmp/tls-ca-bundle.pem.saved "$TLS_BUNDLE"
@@ -309,8 +309,8 @@ if [[ "$MODE" == "rhel" ]]; then
     echo "=== $MODE: the bundle holds the anchor added with update-ca-trust ==="
     grep -q 'BEGIN TRUSTED CERTIFICATE\|BEGIN CERTIFICATE' "$TLS_BUNDLE" || fail "unexpected bundle format"
     reset_users
-    SUDO_USER=devx "$INSTALL" --extract-path certs >/dev/null
-    openssl verify -CAfile /home/devx/certs/package-route.pem /tmp/ca.pem >/dev/null \
+    SUDO_USER=devx "$INSTALL" --extract-path /opt/pr-certs >/dev/null
+    openssl verify -CAfile /opt/pr-certs/package-route.pem /tmp/ca.pem >/dev/null \
         || fail "lab CA must verify against the exported bundle"
     echo "  ok"
 fi

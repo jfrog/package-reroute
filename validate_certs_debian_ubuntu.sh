@@ -99,7 +99,7 @@ validate_pem() {
     # Capture first: grep -q closing the pipe early would trip pipefail and report a false mismatch.
     local normalized needle
     normalized=$(printf '%s\n' "$subjects" | grep -i '^subject=' | normalize || true)
-    needle=$(printf '%s' "$EXPECTED_SUBJECT" | normalize)
+    needle=$(printf '%s' "$EXPECTED_SUBJECT" | sed -E 's/^[[:space:]]*[Ss][Uu][Bb][Jj][Ee][Cc][Tt][[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//' | normalize)
     if ! grep -qiF -- "$needle" <<< "$normalized"; then
         fail "no cert in $path has subject matching: $EXPECTED_SUBJECT"
         return 0

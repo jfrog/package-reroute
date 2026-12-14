@@ -9,12 +9,12 @@
 #     npm: Node only. python: Python TLS (uv, requests) only.
 #     huggingface: same as python plus Hugging Face Hub env vars.
 #     all: npm + python + huggingface (default).
-#   --extract-path <path>      Path under each user's home for the PEM
-#                              (writes ~/<path>/package-route.pem). The PEM is a copy of the
+#   --extract-path <path>      Absolute directory for the PEM
+#                              (writes <path>/package-route.pem, shared by all users). The PEM is a copy of the
 #                              system CA bundle (/etc/ssl/certs/ca-certificates.crt): the
 #                              distribution's public roots AND any enterprise CAs installed with
 #                              update-ca-certificates. Cannot be combined with --use-cert.
-#   --use-cert <path>          Path to an already-existing PEM cert file. Sets env vars to point
+#   --use-cert <path>          Absolute path to an already-existing PEM cert file. Sets env vars to point
 #                              at this file; does not touch the system trust store. Cannot be
 #                              combined with --extract-path.
 #   -h, --help                 Show usage.
@@ -22,7 +22,7 @@
 # Either --extract-path OR --use-cert must be provided (exactly one).
 #
 # What it writes:
-#   Per-user PEM bundle at ~/<extract-path>/package-route.pem (copy of the system CA bundle).
+#   Shared PEM bundle at <extract-path>/package-route.pem (copy of the system CA bundle).
 #
 #   Each user's shell rc file (~/.zshrc for zsh users, otherwise ~/.bashrc) gets these env vars,
 #   pointing at the PEM file:
@@ -54,7 +54,8 @@ trap '[[ -n "${SCRIPT_TMP:-}" ]] && rm -rf "$SCRIPT_TMP"' EXIT
 
 PACKAGE="all"
 EXTRACT_PATH=""
-EXTRACT_REL=""
+EXTRACT_DIR=""
+SHARED_CERT_PATH=""
 USE_CERT=""
 
 DOCKER_HUB_KEYS=(
@@ -75,15 +76,15 @@ Options:
                           npm: Node only. python: Python TLS (uv, requests).
                           huggingface: python + Hugging Face Hub.
                           all: npm + python + huggingface (default: all)
-  --extract-path <path>   Path under each user's home for the PEM (writes ~/<path>/${BUNDLE_FILENAME}
+  --extract-path <path>   Absolute directory for the PEM, shared by all users (writes <path>/${BUNDLE_FILENAME}
                           as a copy of the system CA bundle, ${SYSTEM_CA_BUNDLE})
-  --use-cert <path>       Path to an existing PEM cert file (cannot be used with --extract-path)
+  --use-cert <path>       Absolute path to an existing PEM cert file (cannot be used with --extract-path)
   -h, --help              Show this help
 
 Either --extract-path or --use-cert must be provided (exactly one).
 
 Examples:
-  sudo $0 --extract-path certs
+  sudo $0 --extract-path /opt/certs
   sudo $0 --package npm --extract-path /opt/certs
   sudo $0 --package python --use-cert /opt/certs/company-ca.pem
 EOF
@@ -156,29 +157,35 @@ parse_args() {
         exit 1
     fi
 
+    # Both paths must be absolute so they mean the same thing for every user and from any cwd.
     if [[ -n "$USE_CERT" ]]; then
+        if [[ "$USE_CERT" != /* ]]; then
+            echo "Error: --use-cert must be an absolute path (got: $USE_CERT)." >&2
+            exit 1
+        fi
         if [[ ! -f "$USE_CERT" ]]; then
             echo "Error: --use-cert path is not a file: $USE_CERT" >&2
             exit 1
         fi
-        # Env vars point at this file for every user, so it must be an absolute path.
-        USE_CERT="$(cd "$(dirname "$USE_CERT")" && pwd)/$(basename "$USE_CERT")"
         reject_unsafe_path "--use-cert" "$USE_CERT"
     else
-        EXTRACT_REL="$EXTRACT_PATH"
-        while [[ "$EXTRACT_REL" == /* ]]; do EXTRACT_REL="${EXTRACT_REL#/}"; done
-        EXTRACT_REL="${EXTRACT_REL%/}"
-        if [[ -z "$EXTRACT_REL" ]]; then
-            echo "Error: --extract-path must name a directory under the user's home." >&2
+        if [[ "$EXTRACT_PATH" != /* ]]; then
+            echo "Error: --extract-path must be an absolute path (got: $EXTRACT_PATH)." >&2
             exit 1
         fi
-        case "/$EXTRACT_REL/" in
+        EXTRACT_DIR="$EXTRACT_PATH"
+        while [[ "$EXTRACT_DIR" == */ ]]; do EXTRACT_DIR="${EXTRACT_DIR%/}"; done
+        if [[ -z "$EXTRACT_DIR" ]]; then
+            echo "Error: --extract-path must name a directory." >&2
+            exit 1
+        fi
+        case "$EXTRACT_DIR/" in
             */../*)
                 echo "Error: --extract-path must not contain '..' segments." >&2
                 exit 1
                 ;;
         esac
-        reject_unsafe_path "--extract-path" "$EXTRACT_REL"
+        reject_unsafe_path "--extract-path" "$EXTRACT_DIR"
     fi
 }
 
@@ -295,17 +302,15 @@ add_exports_to_file() {
     fi
 }
 
-# Copies the system CA bundle to <dest> as the user, so root never writes through user-controlled paths.
-write_bundle_as_user() {
-    local user="$1" home="$2" dest="$3"
-    run_as_user "$user" "$home" bash -c '
-        set -e
-        mkdir -p -- "$(dirname -- "$2")"
-        tmp="$2.tmp.$$"
-        cat -- "$1" > "$tmp"
-        chmod 644 "$tmp"
-        mv -f -- "$tmp" "$2"
-    ' _ "$SYSTEM_CA_BUNDLE" "$dest"
+# Copies the system CA bundle to <extract-path>/package-route.pem once; every user's env vars point at it.
+write_shared_bundle() {
+    local dest="$1"
+    mkdir -p -- "$(dirname -- "$dest")"
+    chmod 755 "$(dirname -- "$dest")" 2>/dev/null || true
+    local tmp="$dest.tmp.$$"
+    cat -- "$SYSTEM_CA_BUNDLE" > "$tmp"
+    chmod 644 "$tmp"
+    mv -f -- "$tmp" "$dest"
 }
 
 remove_legacy_profiled() {
@@ -322,17 +327,21 @@ prepare_cert_source() {
         return 0
     fi
 
-    echo "[1/4] Preparing per-user PEM bundle (copy of the system CA bundle)..."
+    echo "[1/4] Preparing shared PEM bundle (copy of the system CA bundle)..."
     if [[ ! -s "$SYSTEM_CA_BUNDLE" ]]; then
         echo "Error: system CA bundle not found or empty: $SYSTEM_CA_BUNDLE" >&2
         echo "Install the ca-certificates package and run update-ca-certificates." >&2
         exit 1
     fi
     validate_pem "$SYSTEM_CA_BUNDLE" || { echo "[Error] System CA bundle is not a valid PEM: $SYSTEM_CA_BUNDLE" >&2; exit 1; }
+    SHARED_CERT_PATH="${EXTRACT_DIR}/${BUNDLE_FILENAME}"
+    write_shared_bundle "$SHARED_CERT_PATH" || { echo "[Error] Could not write $SHARED_CERT_PATH" >&2; exit 1; }
+    validate_pem "$SHARED_CERT_PATH" || { echo "[Error] Exported PEM is invalid: $SHARED_CERT_PATH" >&2; exit 1; }
+    echo "   $(grep -c 'BEGIN CERTIFICATE' "$SHARED_CERT_PATH" 2>/dev/null || echo 0) certs -> $SHARED_CERT_PATH"
 }
 
 deploy_to_users() {
-    local entries=() entry name uid gid home shell rc_file user_cert_path created cert_count
+    local entries=() entry name uid gid home shell rc_file user_cert_path created
     local deployed=0 failed=0
 
     echo "[2/4] Deploying cert bundle and env vars per user..."
@@ -352,15 +361,7 @@ deploy_to_users() {
                 echo "   [warn] $name cannot read $USE_CERT; make it world-readable or the env vars will not work." >&2
             fi
         else
-            user_cert_path="${home}/${EXTRACT_REL}/${BUNDLE_FILENAME}"
-            if ! write_bundle_as_user "$name" "$home" "$user_cert_path"; then
-                echo "   [warn] Skipping $name: could not write $user_cert_path" >&2
-                failed=$((failed + 1))
-                continue
-            fi
-            validate_pem "$user_cert_path" || { echo "[Error] Exported PEM is invalid: $user_cert_path" >&2; exit 1; }
-            cert_count=$(grep -c 'BEGIN CERTIFICATE' "$user_cert_path" 2>/dev/null || echo 0)
-            echo "   $name: $cert_count certs -> $user_cert_path"
+            user_cert_path="$SHARED_CERT_PATH"
         fi
 
         case "$shell" in
@@ -467,7 +468,7 @@ print_done() {
     if [[ -n "$USE_CERT" ]]; then
         echo "Using existing cert at $USE_CERT for all users."
     else
-        echo "Certificate bundle exported to each user's ~/${EXTRACT_REL}/${BUNDLE_FILENAME} (owned by the user)."
+        echo "Certificate bundle exported to ${SHARED_CERT_PATH} (shared by all users)."
     fi
     echo "Env vars added to each user's shell rc file. Users must start a new terminal to pick them up."
     echo
