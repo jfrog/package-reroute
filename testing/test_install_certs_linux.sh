@@ -85,6 +85,7 @@ SYSTEM_COUNT="$(grep -c 'BEGIN CERTIFICATE' "$SYSTEM_BUNDLE")"
 
 VARS_NODE=(NODE_USE_SYSTEM_CA NODE_EXTRA_CA_CERTS)
 VARS_PYTHON=(UV_NATIVE_TLS UV_SYSTEM_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE)
+VARS_CONDA=(CONDA_SSL_VERIFY MAMBA_SSL_VERIFY PIXI_TLS_ROOT_CERTS SSL_CERT_FILE)
 VARS_HF=(HF_HUB_DISABLE_XET HF_HUB_ETAG_TIMEOUT HF_HUB_DOWNLOAD_TIMEOUT)
 
 reset_users() {
@@ -124,7 +125,7 @@ assert_vars_absent() {
 echo "=== $MODE: CLI argument handling ==="
 "$INSTALL" --help | grep -q "Usage:" || fail "--help must print usage"
 expect_fail "Unknown option" "$INSTALL" --unknown
-expect_fail "must be npm, python, huggingface, or all" "$INSTALL" --package foo --extract-path certs
+expect_fail "must be npm, python, huggingface, conda, or all" "$INSTALL" --package foo --extract-path certs
 expect_fail "either --extract-path or --use-cert" "$INSTALL" --package all
 expect_fail "cannot be used together" "$INSTALL" --use-cert /tmp/ca.pem --extract-path certs
 expect_fail "path is not a file" "$INSTALL" --use-cert /nonexistent
@@ -250,6 +251,13 @@ SUDO_USER=devx "$INSTALL" --package huggingface --extract-path certs >/dev/null
 assert_vars_present "$rc_devx" "${VARS_PYTHON[@]}" "${VARS_HF[@]}"
 assert_vars_absent "$rc_devx" "${VARS_NODE[@]}"
 "$VALIDATE" --all-users --expected-subject "Lab CA Linux" >/dev/null
+reset_users
+SUDO_USER=devx "$INSTALL" --package conda --extract-path certs >/dev/null
+assert_vars_present "$rc_devx" "${VARS_CONDA[@]}"
+assert_vars_absent "$rc_devx" "${VARS_NODE[@]}" "${VARS_HF[@]}" UV_NATIVE_TLS UV_SYSTEM_CERTS REQUESTS_CA_BUNDLE
+"$VALIDATE" --all-users --expected-subject "Lab CA Linux" >/dev/null
+sed -i 's|^export CONDA_SSL_VERIFY=.*|export CONDA_SSL_VERIFY=truststore|' "$rc_devx"
+if "$VALIDATE" --all-users --expected-subject "Lab CA Linux" >/dev/null 2>&1; then fail "validate must reject CONDA_SSL_VERIFY=truststore"; fi
 echo "  ok"
 
 echo "=== $MODE: --extract-path accepts an absolute-looking path under the home ==="

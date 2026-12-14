@@ -35,7 +35,8 @@ Checks per user, across ~/.bashrc and ~/.zshrc:
   - NODE_EXTRA_CA_CERTS comes with NODE_USE_SYSTEM_CA=1
   - REQUESTS_CA_BUNDLE / SSL_CERT_FILE come together with UV_NATIVE_TLS=true and UV_SYSTEM_CERTS=true
   - HF_HUB_DISABLE_XET comes with HF_HUB_ETAG_TIMEOUT and HF_HUB_DOWNLOAD_TIMEOUT
-  - every NODE_EXTRA_CA_CERTS / REQUESTS_CA_BUNDLE / SSL_CERT_FILE path is a valid PEM with a matching subject
+  - every NODE_EXTRA_CA_CERTS / REQUESTS_CA_BUNDLE / SSL_CERT_FILE / CONDA_SSL_VERIFY / MAMBA_SSL_VERIFY path is a valid PEM with a matching subject
+    (the value 'truststore' fails: it breaks conda < 23.11)
 EOF
 }
 
@@ -84,6 +85,10 @@ normalize() {
 # Check that path exists and openssl accepts it as PEM (single cert or bundle) with a matching subject.
 validate_pem() {
     local path="$1"
+    if [[ "$path" == "truststore" ]]; then
+        fail "value 'truststore' is not supported (breaks conda < 23.11); use the full-store PEM path"
+        return 0
+    fi
     if [[ ! -f "$path" ]]; then
         fail "file does not exist: $path"
         return 0
@@ -145,13 +150,15 @@ validate_path_deduped() {
 # Validates one rc file. Prints nothing and returns 1 when the file exports no certificate env var.
 validate_rc_file() {
     local rc="$1" home="$2"
-    local node req ssl hf
+    local node req ssl hf conda mamba
     node=$(get_export_value "$rc" "NODE_EXTRA_CA_CERTS" "$home")
     req=$(get_export_value "$rc" "REQUESTS_CA_BUNDLE" "$home")
     ssl=$(get_export_value "$rc" "SSL_CERT_FILE" "$home")
     hf=$(get_export_value "$rc" "HF_HUB_DISABLE_XET" "$home")
+    conda=$(get_export_value "$rc" "CONDA_SSL_VERIFY" "$home")
+    mamba=$(get_export_value "$rc" "MAMBA_SSL_VERIFY" "$home")
 
-    if [[ -z "$node" && -z "$req" && -z "$ssl" && -z "$hf" ]]; then
+    if [[ -z "$node" && -z "$req" && -z "$ssl" && -z "$hf" && -z "$conda" && -z "$mamba" ]]; then
         return 1
     fi
 
@@ -160,13 +167,19 @@ validate_rc_file() {
         require_export "$rc" "$home" "NODE_USE_SYSTEM_CA" "1" "NODE_EXTRA_CA_CERTS"
         validate_path_deduped "$node"
     fi
-    if [[ -n "$req" || -n "$ssl" ]]; then
+    # SSL_CERT_FILE alone is a valid conda/pixi setup (--package conda); the Python TLS vars come as a set.
+    if [[ -n "$req" || ( -n "$ssl" && -z "$conda" && -z "$mamba" ) ]]; then
         require_export "$rc" "$home" "REQUESTS_CA_BUNDLE" "" "SSL_CERT_FILE"
         require_export "$rc" "$home" "SSL_CERT_FILE" "" "REQUESTS_CA_BUNDLE"
         require_export "$rc" "$home" "UV_NATIVE_TLS" "true" "the Python TLS vars"
         require_export "$rc" "$home" "UV_SYSTEM_CERTS" "true" "the Python TLS vars"
         validate_path_deduped "$req"
         validate_path_deduped "$ssl"
+    fi
+    if [[ -n "$conda" || -n "$mamba" ]]; then
+        validate_path_deduped "$ssl"
+        validate_path_deduped "$conda"
+        validate_path_deduped "$mamba"
     fi
     if [[ -n "$hf" ]]; then
         require_export "$rc" "$home" "HF_HUB_ETAG_TIMEOUT" "" "HF_HUB_DISABLE_XET"

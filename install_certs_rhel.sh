@@ -5,10 +5,11 @@
 # Run: sudo bash install_certs_rhel.sh [OPTIONS]
 #
 # Options:
-#   --package npm|python|huggingface|all
+#   --package npm|python|huggingface|conda|all
 #     npm: Node only. python: Python TLS (uv, requests) only.
 #     huggingface: same as python plus Hugging Face Hub env vars.
-#     all: npm + python + huggingface (default).
+#     conda: Conda clients (conda, micromamba/mamba 2.x, pixi) TLS only.
+#     all: npm + python + huggingface + conda (default).
 #   --extract-path <path>      Path under each user's home for the PEM
 #                              (writes ~/<path>/package-route.pem). The PEM is a copy of the
 #                              system CA bundle (/etc/pki/tls/certs/ca-bundle.crt): the
@@ -28,6 +29,8 @@
 #   pointing at the PEM file:
 #     NODE_USE_SYSTEM_CA=1, NODE_EXTRA_CA_CERTS, UV_NATIVE_TLS=true, UV_SYSTEM_CERTS=true,
 #     REQUESTS_CA_BUNDLE, SSL_CERT_FILE,
+#     (for conda / all) CONDA_SSL_VERIFY, MAMBA_SSL_VERIFY, PIXI_TLS_ROOT_CERTS=system, and
+#     SSL_CERT_FILE if not already set. NEVER CONDA_SSL_VERIFY=truststore.
 #     (for huggingface / all) HF_HUB_DISABLE_XET, HF_HUB_ETAG_TIMEOUT, HF_HUB_DOWNLOAD_TIMEOUT
 #
 #   Best-effort Docker Hub credential cleanup for the target user.
@@ -72,13 +75,14 @@ DOCKER_HUB_KEYS=(
 usage() {
     cat <<EOF
 Usage:
-  sudo $0 [--package npm|python|huggingface|all] (--extract-path <path> | --use-cert <path>)
+  sudo $0 [--package npm|python|huggingface|conda|all] (--extract-path <path> | --use-cert <path>)
 
 Options:
-  --package npm|python|huggingface|all
+  --package npm|python|huggingface|conda|all
                           npm: Node only. python: Python TLS (uv, requests).
                           huggingface: python + Hugging Face Hub.
-                          all: npm + python + huggingface (default: all)
+                          conda: Conda clients (conda, micromamba/mamba 2.x, pixi).
+                          all: npm + python + huggingface + conda (default: all)
   --extract-path <path>   Path under each user's home for the PEM (writes ~/<path>/${BUNDLE_FILENAME}
                           as a copy of the system CA bundle, ${SYSTEM_CA_BUNDLE_CANDIDATES[0]})
   --use-cert <path>       Path to an existing PEM cert file (cannot be used with --extract-path)
@@ -95,6 +99,7 @@ EOF
 
 do_npm() { [[ "$PACKAGE" == "npm" || "$PACKAGE" == "all" ]]; }
 do_python_tls() { [[ "$PACKAGE" == "python" || "$PACKAGE" == "huggingface" || "$PACKAGE" == "all" ]]; }
+do_conda() { [[ "$PACKAGE" == "conda" || "$PACKAGE" == "all" ]]; }
 do_huggingface() { [[ "$PACKAGE" == "huggingface" || "$PACKAGE" == "all" ]]; }
 
 require_root() {
@@ -143,9 +148,9 @@ parse_args() {
     done
 
     case "$PACKAGE" in
-        npm|python|huggingface|all) ;;
+        npm|python|huggingface|conda|all) ;;
         *)
-            echo "Error: --package must be npm, python, huggingface, or all (got: $PACKAGE)." >&2
+            echo "Error: --package must be npm, python, huggingface, conda, or all (got: $PACKAGE)." >&2
             exit 1
             ;;
     esac
@@ -292,6 +297,17 @@ add_exports_to_file() {
         ensure_export "$f" "UV_SYSTEM_CERTS" "true"
         ensure_export "$f" "REQUESTS_CA_BUNDLE" "$cert_path"
         ensure_export "$f" "SSL_CERT_FILE" "$cert_path"
+    fi
+
+    if do_conda; then
+        # conda (all versions) and micromamba/mamba 2.x take a PEM path; pixi 0.69+ reads the OS store.
+        # The PEM must be the FULL trust store (clients replace their default roots; the redirect hop to
+        # Artifactory uses a public chain). Never "truststore" (breaks conda < 23.11).
+        ensure_export "$f" "CONDA_SSL_VERIFY" "$cert_path"
+        ensure_export "$f" "MAMBA_SSL_VERIFY" "$cert_path"
+        ensure_export "$f" "PIXI_TLS_ROOT_CERTS" "system"
+        # Keep an SSL_CERT_FILE the user (or the python package) already set.
+        grep -qE "^export SSL_CERT_FILE=" "$f" 2>/dev/null || ensure_export "$f" "SSL_CERT_FILE" "$cert_path"
     fi
 
     if do_huggingface; then
