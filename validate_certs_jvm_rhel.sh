@@ -10,6 +10,25 @@ RHEL_JAVA_CACERTS="/etc/pki/ca-trust/extracted/java/cacerts"
 JKS_PASSWORD="changeit"
 
 EXPECTED_SUBJECT=""
+
+# Accept either a bare subject substring or the full "subject=..." / "Subject = ..." line printed
+# by openssl: strip any leading "subject =" and normalize whitespace around "=" so both the
+# pattern and the cert subjects compare the same way. Matching is a case-insensitive literal
+# substring (grep -F), not a regex.
+# Also canonicalize LibreSSL's "/C=US/O=X" form to the OpenSSL 3 "C=US, O=X" form (", " -> ",").
+collapse_eq() {
+    sed -E 's/[[:space:]]*=[[:space:]]*/=/g; s#/([A-Za-z][A-Za-z0-9.]*=)#,\1#g; s/,[[:space:]]+/,/g; s/^(subject=)?,/\1/'
+}
+normalize_expected_subject() {
+    EXPECTED_SUBJECT="$(printf '%s' "$EXPECTED_SUBJECT" \
+        | sed -E 's/^[[:space:]]*[Ss][Uu][Bb][Jj][Ee][Cc][Tt][[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//' \
+        | collapse_eq)"
+}
+subject_matches() {
+    local hay
+    hay="$(collapse_eq <<<"$1")"
+    grep -qiF -- "$EXPECTED_SUBJECT" <<<"$hay"
+}
 CERT_BASENAME="$DEFAULT_CERT_BASENAME"
 
 usage() {
@@ -49,6 +68,7 @@ parse_args() {
         esac
     done
 
+    normalize_expected_subject
     if [[ -z "$EXPECTED_SUBJECT" ]]; then
         echo "Error: --expected-subject is required." >&2
         usage >&2
@@ -80,7 +100,7 @@ validate_pem_subject() {
     fi
     local subject
     subject="$(openssl x509 -in "$path" -noout -subject 2>/dev/null)"
-    if echo "$subject" | grep -qi "$EXPECTED_SUBJECT"; then
+    if subject_matches "$subject"; then
         ok "PEM at $path has subject matching: $EXPECTED_SUBJECT"
         return 0
     fi
@@ -108,7 +128,7 @@ validate_keystore_contains_subject() {
 
     local owners
     owners="$(printf '%s\n' "$keytool_output" | grep -E '^Owner:' || true)"
-    if ! grep -qi "$EXPECTED_SUBJECT" <<<"$owners"; then
+    if ! subject_matches "$owners"; then
         fail "$label has no cert with subject matching: $EXPECTED_SUBJECT"
         return 1
     fi

@@ -8,6 +8,25 @@ set -e
 ALL_USERS=0
 EXPECTED_SUBJECT=""
 
+# Accept either a bare subject substring or the full "subject=..." / "Subject = ..." line printed
+# by openssl: strip any leading "subject =" and normalize whitespace around "=" so both the
+# pattern and the cert subjects compare the same way. Matching is a case-insensitive literal
+# substring (grep -F), not a regex.
+# Also canonicalize LibreSSL's "/C=US/O=X" form to the OpenSSL 3 "C=US, O=X" form (", " -> ",").
+collapse_eq() {
+    sed -E 's/[[:space:]]*=[[:space:]]*/=/g; s#/([A-Za-z][A-Za-z0-9.]*=)#,\1#g; s/,[[:space:]]+/,/g; s/^(subject=)?,/\1/'
+}
+normalize_expected_subject() {
+    EXPECTED_SUBJECT="$(printf '%s' "$EXPECTED_SUBJECT" \
+        | sed -E 's/^[[:space:]]*[Ss][Uu][Bb][Jj][Ee][Cc][Tt][[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//' \
+        | collapse_eq)"
+}
+subject_matches() {
+    local hay
+    hay="$(collapse_eq <<<"$1")"
+    grep -qiF -- "$EXPECTED_SUBJECT" <<<"$hay"
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --all-users)
@@ -25,6 +44,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+normalize_expected_subject
 if [ -z "$EXPECTED_SUBJECT" ]; then
     echo "Error: --expected-subject is required." >&2
     exit 1
@@ -51,7 +71,7 @@ validate_pem() {
         echo "  FAIL: not a valid PEM certificate (or bundle): $path"
         return 1
     fi
-    if ! echo "$subjects" | grep -qi "^subject=.*$EXPECTED_SUBJECT"; then
+    if ! subject_matches "$(grep -i '^subject' <<<"$subjects")"; then
         echo "  FAIL: no cert in $path has subject matching: $EXPECTED_SUBJECT"
         return 1
     fi

@@ -1,22 +1,22 @@
 # (c) JFrog Ltd. (2026)
 # Export Windows trust-store CAs and configure Node/npm, Python, and/or Ruby for redirect-proxy usage.
-# Run: powershell -ExecutionPolicy Bypass -File install_certs_windows.ps1 -Package all -ExtractPath certs\npm
+# Run: powershell -ExecutionPolicy Bypass -File install_certs_windows.ps1 -Package all -ExtractPath C:\ProgramData\package-route
 #   Or: powershell -ExecutionPolicy Bypass -File install_certs_windows.ps1 -Package all -UseCert C:\path\to\ca.pem
 #
 # Parameters:
 #   -Package npm|python|huggingface|ruby|all
 #     npm / python / huggingface / ruby / all (all = npm + Python TLS + Ruby + Hugging Face Hub)
-#   -ExtractPath <path>    Directory for the PEM (writes <path>\package-route.pem); relative to each
-#                          user's profile or absolute. Full export of Windows trust stores (Root,
+#   -ExtractPath <path>    Absolute directory for the PEM (writes <path>\package-route.pem, shared by
+#                          all users). Full export of Windows trust stores (Root,
 #                          AuthRoot, and Intermediate CA stores) — system roots, enterprise CAs, and
 #                          intermediates (e.g. NetSkope signing CAs). Cannot be used with -UseCert.
-#   -UseCert <path>        Path to an existing PEM cert file. Sets env vars to point at this file; does
+#   -UseCert <path>        Absolute path to an existing PEM cert file. Sets env vars to point at this file; does
 #                          not touch the cert store. Cannot be used with -ExtractPath.
 #
 # Either -ExtractPath OR -UseCert must be provided (exactly one).
 #
 # Must run as Administrator (or SYSTEM). Exits with error otherwise.
-# When run as SYSTEM/admin with -ExtractPath: installs PEM and User-level env per user (each user's profile).
+# When run as SYSTEM/admin with -ExtractPath: installs one shared PEM at -ExtractPath and User-level env per user.
 # When run with -UseCert: sets Machine-level env (admin) pointing at the supplied PEM.
 # Also performs best-effort Docker Hub credential cleanup for the current user.
 
@@ -50,6 +50,13 @@ if ($hasUseCert -and $hasExtractPath) {
 if (-not $hasUseCert -and -not $hasExtractPath) {
     Write-Host "[Error] either -ExtractPath or -UseCert must be provided." -ForegroundColor Red
     exit 1
+}
+# Both paths must be absolute (drive-letter or UNC) so they mean the same thing for every user.
+foreach ($pair in @(@('-UseCert', $UseCert, $hasUseCert), @('-ExtractPath', $ExtractPath, $hasExtractPath))) {
+    if ($pair[2] -and ($pair[1] -notmatch '^([A-Za-z]:[\\/]|\\\\)')) {
+        Write-Host "[Error] $($pair[0]) must be an absolute path (got: $($pair[1]))." -ForegroundColor Red
+        exit 1
+    }
 }
 $certMode = if ($hasUseCert) { "UseCert" } else { "Extract" }
 
@@ -485,13 +492,9 @@ if ($certMode -eq "Extract") {
     Write-Host "   + Found $($trustStoreBlocks.Count) certificate(s) in Windows trust stores."
 }
 
-$extractPathTrim = "certs"
+$sharedCertPath = $null
 if ($certMode -eq "Extract") {
-    $extractPathTrim = $ExtractPath.TrimStart('\', '/')
-    if ([System.IO.Path]::IsPathRooted($extractPathTrim)) {
-        $extractPathTrim = $extractPathTrim.TrimStart([System.IO.Path]::GetPathRoot($extractPathTrim)).TrimStart('\', '/')
-    }
-    if ([string]::IsNullOrWhiteSpace($extractPathTrim)) { $extractPathTrim = "certs" }
+    $sharedCertPath = Join-Path $ExtractPath "package-route.pem"
 }
 
 if ($certMode -eq "Extract") {
@@ -507,8 +510,7 @@ if ($certMode -eq "Extract") {
         $deployedCount = 0
         foreach ($ud in $userDirs) {
             $userHome = $ud.FullName
-            $certDir = Join-Path $userHome $extractPathTrim
-            $certPath = Join-Path $certDir "package-route.pem"
+            $certPath = $sharedCertPath
             try {
                 Write-TrustStorePemFile -TargetPath $certPath -PemBlocks $trustStoreBlocks
                 if (-not (Test-ValidPemFile -Path $certPath)) {
@@ -528,8 +530,7 @@ if ($certMode -eq "Extract") {
         }
     } else {
         Write-Host "[2/4] Deploying cert bundle and User-level env for current user..."
-        $certDir = Join-Path $env:USERPROFILE $extractPathTrim
-        $certPath = Join-Path $certDir "package-route.pem"
+        $certPath = $sharedCertPath
         Write-TrustStorePemFile -TargetPath $certPath -PemBlocks $trustStoreBlocks
         if (-not (Test-ValidPemFile -Path $certPath)) {
             Write-Host "[Error] Exported PEM file is invalid: $certPath" -ForegroundColor Red
@@ -571,7 +572,7 @@ Write-Host ""
 if ($certMode -eq "UseCert") {
     Write-Host "Using existing cert at $UseCert. Users must start new terminals to pick up changes."
 } elseif ($isSystemContext -or $isAdmin) {
-    Write-Host "Certificate bundle exported to each user's profile (package-route.pem). User-level env set per user. Users must start new terminals to pick up changes."
+    Write-Host "Certificate bundle exported to the shared -ExtractPath (package-route.pem). User-level env set per user. Users must start new terminals to pick up changes."
 } else {
     Write-Host "Certificate: $certPath"
     Write-Host "Please restart your terminal for changes to take effect."

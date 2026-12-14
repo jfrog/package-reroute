@@ -149,9 +149,15 @@ jXKK5iDphL7LcKir6SLHxmyU339SrjNtTpiSBTU=
     Assert-ExitCode -Expected 1 -ScriptPath $InstallScript -ScriptArguments @("-UseCert", $CertPath, "-ExtractPath", "C:\temp")
     Assert-Stderr -Pattern "cannot be used together" -ScriptPath $InstallScript -ScriptArguments @("-UseCert", $CertPath, "-ExtractPath", "C:\temp")
 
+    # Relative paths rejected for both parameters
+    Assert-ExitCode -Expected 1 -ScriptPath $InstallScript -ScriptArguments @("-ExtractPath", "certs\jfrog")
+    Assert-Stderr -Pattern "-ExtractPath must be an absolute path" -ScriptPath $InstallScript -ScriptArguments @("-ExtractPath", "certs\jfrog")
+    Assert-ExitCode -Expected 1 -ScriptPath $InstallScript -ScriptArguments @("-UseCert", "relative\ca.pem")
+    Assert-Stderr -Pattern "-UseCert must be an absolute path" -ScriptPath $InstallScript -ScriptArguments @("-UseCert", "relative\ca.pem")
+
     # -ExtractPath alone: full trust store export (macOS-style)
     $Run++
-    $extractRel = Join-Path "package-reroute-test" ([Guid]::NewGuid().ToString("N").Substring(0, 8))
+    $extractRel = Join-Path $env:TEMP (Join-Path "package-reroute-test" ([Guid]::NewGuid().ToString("N").Substring(0, 8)))
     $rExtract = Invoke-ScriptAndGetExitCode -ScriptPath $InstallScript -ScriptArguments @("-ExtractPath", $extractRel, "-Package", "npm")
     $extractOut = $rExtract.Stdout + $rExtract.Stderr
     if ($rExtract.ExitCode -eq 0 -and ($extractOut -match "trust store|certificate|certs")) {

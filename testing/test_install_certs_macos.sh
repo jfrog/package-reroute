@@ -85,6 +85,11 @@ assert_exit 1 "'$INSTALL_SCRIPT' --use-cert /nonexistent --extract-path /tmp 2>/
 assert_stderr "cannot be used together" "'$INSTALL_SCRIPT' --use-cert /nonexistent --extract-path /tmp 2>&1"
 assert_exit 1 "'$INSTALL_SCRIPT' --use-cert /nonexistent 2>/dev/null"
 assert_stderr "path is not a file" "'$INSTALL_SCRIPT' --use-cert /nonexistent 2>&1"
+# Both cert paths must be absolute
+assert_exit 1 "'$INSTALL_SCRIPT' --use-cert relative/ca.pem 2>/dev/null"
+assert_stderr "use-cert must be an absolute path" "'$INSTALL_SCRIPT' --use-cert relative/ca.pem 2>&1"
+assert_exit 1 "'$INSTALL_SCRIPT' --extract-path certs 2>/dev/null"
+assert_stderr "extract-path must be an absolute path" "'$INSTALL_SCRIPT' --extract-path certs 2>&1"
 # Valid args but not root: must fail with "run as root". When running as root, --use-cert /etc/hosts fails with "Invalid or missing PEM".
 if [ "$ARE_ROOT" -eq 0 ]; then
     assert_exit 1 "'$INSTALL_SCRIPT' --use-cert /etc/hosts 2>/dev/null"
@@ -132,6 +137,12 @@ echo "export NODE_EXTRA_CA_CERTS=\"$TMP/cert.pem\"" > "$MOCK_HOME/.zshrc"
 assert_exit 0 "HOME='$MOCK_HOME' '$VALIDATE_SCRIPT' --expected-subject test-cert"
 echo "export REQUESTS_CA_BUNDLE=\"$TMP/cert.pem\"" >> "$MOCK_HOME/.zshrc"
 assert_exit 0 "HOME='$MOCK_HOME' '$VALIDATE_SCRIPT' --expected-subject test-cert"
+# Subject pattern may be pasted as the full openssl line (prefix stripped, spaces around = ignored)
+assert_exit 0 "HOME='$MOCK_HOME' '$VALIDATE_SCRIPT' --expected-subject 'subject=CN=test-cert'"
+assert_exit 0 "HOME='$MOCK_HOME' '$VALIDATE_SCRIPT' --expected-subject 'Subject = CN = test-cert'"
+assert_exit 1 "HOME='$MOCK_HOME' '$VALIDATE_SCRIPT' --expected-subject 'CN=other' 2>/dev/null"
+# Literal match, not regex: '.' must not act as a wildcard
+assert_exit 1 "HOME='$MOCK_HOME' '$VALIDATE_SCRIPT' --expected-subject 'CN=test.cert' 2>/dev/null"
 
 # Point .zshrc at missing file: should fail
 echo "export NODE_EXTRA_CA_CERTS=\"$TMP/missing.pem\"" > "$MOCK_HOME/.zshrc"

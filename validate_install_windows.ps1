@@ -10,6 +10,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $script:FailCount = 0
 
+# Accept a bare substring or the full "subject=..." / "Subject = ..." line from openssl: strip any
+# leading "subject =" and normalize whitespace around "=" on both sides before comparing.
+$ExpectedSubject = (($ExpectedSubject -replace '^\s*(?i:subject)\s*=\s*', '').Trim()) -replace '\s*=\s*', '=' -replace ',\s+', ','
+
 if ([string]::IsNullOrWhiteSpace($ExpectedSubject)) {
     Write-Error "Error: -ExpectedSubject is required."
     exit 1
@@ -75,7 +79,7 @@ function Validate-Pem {
     $found = $false
     foreach ($block in $blocks) {
         $subject = Get-SubjectFromPemBlock -PemBlock $block
-        if ($subject -and $subject.IndexOf($ExpectedSubject, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        if ($subject -and ($subject -replace '\s*=\s*', '=' -replace ',\s+', ',').IndexOf($ExpectedSubject, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
             $found = $true
             break
         }

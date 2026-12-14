@@ -36,6 +36,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Accept a bare substring or the full "subject=..." / "Subject = ..." line from openssl: strip any
+# leading "subject =" and normalize whitespace around "=" on both sides before comparing.
+$ExpectedSubject = (($ExpectedSubject -replace '^\s*(?i:subject)\s*=\s*', '').Trim()) -replace '\s*=\s*', '=' -replace ',\s+', ','
+
 # Keep this validator self-contained: it is often copied/run as a standalone
 # script during onboarding, so avoid requiring sibling files for constants.
 $JvmWindowsJksRelativeDir = 'JFrog\package-route-jvm'
@@ -110,7 +114,7 @@ function Test-KeystoreContainsSubject {
     $owners = $output | Where-Object { $_ -match '^Owner:' }
     $found = $false
     foreach ($owner in $owners) {
-        if ($owner -match [regex]::Escape($ExpectedSubject)) {
+        if (($owner -replace '\s*=\s*', '=' -replace ',\s+', ',') -match [regex]::Escape($ExpectedSubject)) {
             $found = $true
             break
         }

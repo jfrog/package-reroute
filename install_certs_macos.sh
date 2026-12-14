@@ -8,12 +8,12 @@
 #     npm: Node only. python: Python TLS (uv, requests) only.
 #     huggingface: same as python plus Hugging Face Hub env vars.
 #     all: npm + python + huggingface.
-#   --extract-path <path>      Path under each user's home for the PEM
-#                              (writes ~/<path>/package-route.pem). The PEM is a single
+#   --extract-path <path>      Absolute directory for the PEM
+#                              (writes <path>/package-route.pem, shared by all users). The PEM is a single
 #                              export of BOTH macOS Keychains (SystemRootCertificates +
 #                              System) — includes Apple's system roots AND enterprise
 #                              enterprise SSL inspection CAs. Cannot be combined with --use-cert.
-#   --use-cert <path>          Path to an already-existing PEM cert file. Sets env vars
+#   --use-cert <path>          Absolute path to an already-existing PEM cert file. Sets env vars
 #                              to point at this file; does not touch the Keychain.
 #                              Cannot be combined with --extract-path.
 #   --install-dependencies     If openssl is missing, install it via Homebrew and continue
@@ -21,7 +21,7 @@
 # Either --extract-path OR --use-cert must be provided (exactly one).
 #
 # What it writes:
-#   Per-user PEM bundle at ~/<extract-path>/package-route.pem (full Keychain dump).
+#   PEM bundle at <extract-path>/package-route.pem (full Keychain dump, shared by all users).
 #
 #   User's .zshrc gets these env vars (pointing at the PEM file):
 #     NODE_USE_SYSTEM_CA=1, NODE_EXTRA_CA_CERTS, UV_NATIVE_TLS=true,
@@ -69,8 +69,8 @@ while [[ $# -gt 0 ]]; do
             echo "  --package npm|python|huggingface|all"
             echo "                           npm: Node only. python: Python TLS (uv, requests). huggingface: python + Hugging Face Hub."
             echo "                           all: npm + python + huggingface (default: all)"
-            echo "  --extract-path <path>      Path under each user's home for the PEM (writes ~/<path>/package-route.pem as a full Keychain dump)"
-            echo "  --use-cert <path>          Path to an existing PEM cert file (cannot be used with --extract-path)"
+            echo "  --extract-path <path>      Absolute directory for the PEM (writes <path>/package-route.pem as a full Keychain dump, shared by all users)"
+            echo "  --use-cert <path>          Absolute path to an existing PEM cert file (cannot be used with --extract-path)"
             echo "  --install-dependencies     Install openssl via Homebrew if missing, then continue"
             echo ""
             echo "Either --extract-path or --use-cert must be provided (exactly one)."
@@ -104,6 +104,15 @@ if [ -z "$USE_CERT" ] && [ -z "$EXTRACT_PATH" ]; then
     echo "Run $0 --help for usage." >&2
     exit 1
 fi
+# Both paths must be absolute so they mean the same thing regardless of the caller's cwd or user.
+case "$USE_CERT" in
+    ""|/*) ;;
+    *) echo "Error: --use-cert must be an absolute path (got: $USE_CERT)." >&2; exit 1 ;;
+esac
+case "$EXTRACT_PATH" in
+    ""|/*) ;;
+    *) echo "Error: --extract-path must be an absolute path (got: $EXTRACT_PATH)." >&2; exit 1 ;;
+esac
 if [ -n "$USE_CERT" ] && [ ! -f "$USE_CERT" ]; then
     echo "Error: --use-cert path is not a file: $USE_CERT" >&2
     exit 1
@@ -263,9 +272,10 @@ for homedir in /Users/*; do
     if [ -n "$USE_CERT" ]; then
         user_cert_path="$USE_CERT"
     else
-        # Path is always under user's home: ~/<extract-path>/package-route.pem.
-        user_cert_path="${homedir}/${EXTRACT_PATH#/}/package-route.pem"
+        # Absolute path, shared by every user: <extract-path>/package-route.pem.
+        user_cert_path="${EXTRACT_PATH%/}/package-route.pem"
         mkdir -p "$(dirname "$user_cert_path")" 2>/dev/null || true
+        chmod 755 "$(dirname "$user_cert_path")" 2>/dev/null || true
     fi
 
     if [ -z "$USE_CERT" ]; then
@@ -299,16 +309,6 @@ for homedir in /Users/*; do
 
     # Restore ownership after root-owned writes.
     chown "$owner_uid" "$zshrc" 2>/dev/null || true
-    if [ -z "$USE_CERT" ]; then
-        cert_dir="$(dirname "$user_cert_path")"
-        chown -R "$owner_uid" "$cert_dir" 2>/dev/null || true
-        # Chown parent dirs up to homedir so the user owns the whole chain (can rm -rf).
-        _dir="$cert_dir"
-        while [ -n "$_dir" ] && [ "$_dir" != "$homedir" ]; do
-            chown "$owner_uid" "$_dir" 2>/dev/null || true
-            _dir="$(dirname "$_dir")"
-        done
-    fi
 done
 
 get_invoking_user() {

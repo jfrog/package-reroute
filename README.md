@@ -94,7 +94,7 @@ Known limitation: Docker Desktop GUI sign-in can recreate CLI credentials later.
 - For **each user** in `/Users/*`, writes or updates the certificate file and sets environment variables in that user’s `~/.zshrc` so Node and Python use the certificate.
 - Clears Docker Hub credentials for the target non-root user, when Docker is installed.
 
-With **Keychain export**, each user gets **package-route.pem** under `~/<extract-path>/`. The bundle includes Apple's system roots and enterprise CAs from `/Library/Keychains/System.keychain`. With **`--use-cert`**, the install uses your PEM path as-is for every user.
+With **Keychain export**, one shared **package-route.pem** is written under the absolute `<extract-path>/` directory. The bundle includes Apple's system roots and enterprise CAs from `/Library/Keychains/System.keychain`. With **`--use-cert`**, the install uses your PEM path as-is for every user.
 
 ### Requirements
 
@@ -118,8 +118,8 @@ sudo ./install_certs_macos.sh [OPTIONS]
 | Option | Required | Description |
 |--------|----------|-------------|
 | `--package <npm\|python\|huggingface\|all>` | No (default: **all**) | **npm** (Node only), **python** (Python TLS: uv, requests—no Hugging Face Hub vars), **huggingface** (Python TLS + `HF_HUB_*`), **all** (npm + python + Hugging Face Hub). |
-| `--extract-path <path>` | Yes* | Directory **under each user’s home** where **package-route.pem** is written: `~/<path with leading / stripped>/package-route.pem` (e.g. `opt/certs` → `~/opt/certs/...`, `certs` → `~/certs/...`). |
-| `--use-cert <path>` | Yes* | Use this existing PEM file instead of exporting from Keychain. Cannot be used with `--extract-path`. |
+| `--extract-path <path>` | Yes* | **Absolute** directory where **package-route.pem** is written (e.g. `/Users/Shared/package-route` → `/Users/Shared/package-route/package-route.pem`). One file shared by all users. Relative paths are rejected. |
+| `--use-cert <path>` | Yes* | **Absolute** path to an existing PEM file; use it instead of exporting from Keychain. Cannot be used with `--extract-path`. |
 | `--install-dependencies` | No | If **openssl** is missing, install it via Homebrew and continue in the same run. |
 | `-h`, `--help` | — | Print usage and exit. |
 
@@ -129,7 +129,7 @@ sudo ./install_certs_macos.sh [OPTIONS]
 
 **1. Export Keychain bundle and configure npm + Python for all users**
 
-PEM is written under each user’s home (e.g. `~/opt/certs/package-route.pem` for `--extract-path /opt/certs`) and each user’s `.zshrc` is updated:
+PEM is written once to the absolute path (e.g. `/opt/certs/package-route.pem` for `--extract-path /opt/certs`) and each user’s `.zshrc` is updated to point at it:
 
 ```bash
 sudo ./install_certs_macos.sh \
@@ -152,17 +152,17 @@ sudo ./install_certs_macos.sh \
 ```bash
 sudo ./install_certs_macos.sh \
   --package python \
-  --extract-path certs
+  --extract-path /opt/certs
 ```
 
-With a relative `--extract-path`, each user gets their own file, e.g. `/Users/jane/certs/package-route.pem`.
+Both `--extract-path` and `--use-cert` must be absolute paths; a relative path exits with an error.
 
 **4. Python TLS + Hugging Face Hub** (`huggingface`; same TLS vars plus `HF_HUB_*`)
 
 ```bash
 sudo ./install_certs_macos.sh \
   --package huggingface \
-  --extract-path certs
+  --extract-path /opt/certs
 ```
 
 **5. Install openssl if missing, then run (single run)**
@@ -190,7 +190,7 @@ sudo ./install_certs_macos.sh \
 
 **Exit code:** 0 if all checks pass, 1 if any check fails.
 
-Use a substring from your CA subject as `<ca-subject-pattern>` (find it with `openssl x509 -in <pem> -noout -subject`).
+Use a substring of your CA subject as `<ca-subject-pattern>`: everything after the `=` in the output of `openssl x509 -in <pem> -noout -subject` (e.g. for `subject=C=US, O=Example Corp, CN=Example Root CA` use `O=Example Corp`, or the whole `C=US, O=Example Corp, CN=Example Root CA`). A leading `subject=` / `Subject = ` is also accepted and stripped, whitespace around `=` is ignored, and matching is a case-insensitive literal substring (not a regex).
 
 ```bash
 # After install: validate current user’s config and cert path(s)
@@ -280,7 +280,7 @@ Tests are black-box (exit codes and stdout/stderr). Paths are passed to the vali
 - **--use-cert:** Validates the file with `openssl x509 -noout` and uses it as the certificate for all users. No Keychain access.
 - **--extract-path:**
   - Exports all trusted root CAs from `SystemRootCertificates.keychain` and `System.keychain`.
-  - Writes the full bundle to each user's `package-route.pem`.
+  - Writes the full bundle to `<extract-path>/package-route.pem` (shared by all users).
 
 #### 4. Per-user loop
 
@@ -288,7 +288,7 @@ For each directory in `/Users/*` (skipping `Shared` and non-directories):
 
 - **Cert file path:**
   - If **--use-cert:** use that path for every user.
-  - If **--extract-path:** use `<homedir>/<extract-path with leading / stripped>/package-route.pem` (e.g. `/opt/certs` → `~/opt/certs/package-route.pem`, `certs` → `~/certs/package-route.pem`). Script creates the directory, writes the PEM, and `chown`s to that user.
+  - If **--extract-path:** use `<extract-path>/package-route.pem` (e.g. `/opt/certs` → `/opt/certs/package-route.pem`), the same file for every user. Script creates the directory and writes the PEM world-readable (no per-user `chown`).
 - For each user, the script creates `~/.zshrc` if needed, then calls `add_exports_to_file` with that file and the user’s cert path. If `~/.zshrc` is a directory, it skips that user with a warning.
 
 #### 5. Docker Hub credential cleanup
@@ -323,7 +323,7 @@ For **Hugging Face Hub** (if `--package` is `huggingface` or `all`):
 
 - **One run as root** (optionally with `--install-dependencies` to install openssl).
 - **One cert source:** either Keychain export (`--extract-path`) or existing file (`--use-cert`).
-- **Per user:** PEM at `~/<extract-path>/package-route.pem` for each user (leading `/` on `--extract-path` is stripped); env vars in `~/.zshrc` point to that path. With `--use-cert`, the same PEM path is used for every user.
+- **Shared PEM:** PEM at `<extract-path>/package-route.pem` (absolute path, same for every user); env vars in `~/.zshrc` point to that path. With `--use-cert`, the supplied absolute PEM path is used for every user.
 - **If user already had a different env path:** script replaces it with the selected cert path.
 - **Docker:** clears Docker Hub credentials for the target user if Docker is installed.
 
@@ -451,11 +451,11 @@ The same matrix runs on every push and pull request via `.github/workflows/ci.ym
 - Clears Docker Hub credentials for the target non-root user, when Docker is installed.
 - **Never modifies the system trust store.** It does not run `update-ca-certificates` and does not write `/etc/profile.d`. A `/etc/profile.d/package-route-certs.sh` left by an older version of the script is removed.
 
-With **`--extract-path`**, each user gets **package-route.pem** under `~/<extract-path>/`, owned by that user and written as that user. With **`--use-cert`**, the install uses your PEM path as-is for every user (make it world-readable; the script warns if a user cannot read it).
+With **`--extract-path`**, one shared **package-route.pem** (a copy of the system bundle) is written under the absolute `<extract-path>/` directory, world-readable, and every user's env vars point at it. With **`--use-cert`**, the install uses your PEM path as-is for every user (make it world-readable; the script warns if a user cannot read it).
 
 > **Behaviour change:** earlier versions required `--use-cert` and installed that certificate into the system trust store. To keep a certificate in the system store, install it with `update-ca-certificates` first and run this script with `--extract-path`, which copies the resulting bundle.
 
-Environment variables written (to the per-user PEM, or the `--use-cert` file):
+Environment variables written (to the shared PEM, or the `--use-cert` file):
 
 - **npm:** `NODE_USE_SYSTEM_CA=1`, `NODE_EXTRA_CA_CERTS`.
 - **Python TLS** (`python`, `huggingface`, `all`): `UV_NATIVE_TLS=true`, `UV_SYSTEM_CERTS=true`, `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE`.
@@ -475,8 +475,8 @@ With `--package python`, existing `HF_HUB_*` or Node lines in a user's rc file a
 
 | Option | Required | Description |
 |--------|----------|-------------|
-| `--extract-path <path>` | Yes* | Directory **under each user's home** where **package-route.pem** is written: `~/<path with leading / stripped>/package-route.pem` (e.g. `opt/certs` → `~/opt/certs/...`). Must not contain `..`. |
-| `--use-cert <path>` | Yes* | Use this existing PEM file instead of copying the system bundle. Relative paths are made absolute. Cannot be used with `--extract-path`. |
+| `--extract-path <path>` | Yes* | **Absolute** directory where **package-route.pem** is written, shared by all users (e.g. `/opt/certs` → `/opt/certs/package-route.pem`). Relative paths are rejected. Must not contain `..`. |
+| `--use-cert <path>` | Yes* | **Absolute** path to an existing PEM file, used instead of copying the system bundle. Relative paths are rejected. Cannot be used with `--extract-path`. |
 | `--package npm\|python\|huggingface\|all` | No (default: **all**) | **npm** (Node only), **python** (Python TLS, no Hugging Face vars), **huggingface** (Python TLS + `HF_HUB_*`), **all**. |
 | `-h`, `--help` | — | Usage. |
 
@@ -485,9 +485,9 @@ With `--package python`, existing `HF_HUB_*` or Node lines in a user's rc file a
 ### Examples
 
 ```bash
-sudo ./install_certs_debian_ubuntu.sh --extract-path certs
+sudo ./install_certs_debian_ubuntu.sh --extract-path /opt/certs
 sudo ./install_certs_debian_ubuntu.sh --package npm --extract-path /opt/certs
-sudo ./install_certs_debian_ubuntu.sh --package huggingface --extract-path certs
+sudo ./install_certs_debian_ubuntu.sh --package huggingface --extract-path /opt/certs
 sudo ./install_certs_debian_ubuntu.sh --use-cert /opt/certs/company-ca.pem
 ```
 
@@ -510,7 +510,7 @@ Exit code: 0 if all checks pass, 1 if any check fails.
 
 ### Testing
 
-`./testing/test_install_certs_debian_ubuntu.sh` runs the install and validate scripts in Docker containers (Ubuntu 22.04 and Debian 12). `./testing/test_install_certs_rhel.sh` does the same for the RHEL script on UBI 9 and Amazon Linux 2023. Both are wrappers around `./testing/test_install_certs_linux.sh [debian|rhel|all]`, which runs everything (default `all`). It needs Docker and no root on the host. It creates a lab CA and several users, then covers argument handling, per-user export, `--package` selection, idempotent re-install, stale-value replacement, symlinked rc files, `--use-cert`, the legacy `profile.d` cleanup, and the validators (success, subject mismatch and each broken-config case). Behind a TLS-intercepting proxy, set `LINUX_TEST_APT_OPTS='-o Acquire::https::Verify-Peer=false'` for local runs.
+`./testing/test_install_certs_debian_ubuntu.sh` runs the install and validate scripts in Docker containers (Ubuntu 22.04 and Debian 12). `./testing/test_install_certs_rhel.sh` does the same for the RHEL script on UBI 9 and Amazon Linux 2023. Both are wrappers around `./testing/test_install_certs_linux.sh [debian|rhel|all]`, which runs everything (default `all`). It needs Docker and no root on the host. It creates a lab CA and several users, then covers argument handling (including the absolute-path rule), shared export, `--package` selection, idempotent re-install, stale-value replacement, symlinked rc files, `--use-cert`, the legacy `profile.d` cleanup, and the validators (success, subject mismatch and each broken-config case). Behind a TLS-intercepting proxy, set `LINUX_TEST_APT_OPTS='-o Acquire::https::Verify-Peer=false'` for local runs.
 
 ---
 
@@ -538,7 +538,7 @@ It never modifies the system trust store. For **JVM** clients on RHEL (Maven, Gr
 Options are identical to those of `install_certs_debian_ubuntu.sh` (see the Debian/Ubuntu section above): `--extract-path` or `--use-cert` (exactly one), `--package npm|python|huggingface|all`, and `--help`.
 
 ```bash
-sudo ./install_certs_rhel.sh --extract-path certs
+sudo ./install_certs_rhel.sh --extract-path /opt/certs
 sudo ./install_certs_rhel.sh --package python --extract-path /opt/certs
 sudo ./install_certs_rhel.sh --use-cert /opt/certs/company-ca.pem
 ```
@@ -654,7 +654,7 @@ It installs a PEM anchor into `/etc/pki/ca-trust/source/anchors/<cert-name>.crt`
 
 | Option | Required | Description |
 |--------|----------|-------------|
-| `--use-cert <path>` | **Yes** | Path to an existing PEM/CRT certificate file. Validated: parseable X.509, not expired, and `CA:TRUE` in basicConstraints. |
+| `--use-cert <path>` | **Yes** | **Absolute** path to an existing PEM/CRT certificate file. Validated: parseable X.509, not expired, and `CA:TRUE` in basicConstraints. |
 | `--cert-name <name>` | No (default: `package-route-custom-ca`) | Base name for `/etc/pki/ca-trust/source/anchors/<name>.crt`. Must match `[A-Za-z0-9._-]+`. |
 | `-h`, `--help` | — | Usage. |
 
@@ -705,7 +705,7 @@ The same matrix runs on every push and pull request via `.github/workflows/ci.ym
 
 Behavior matches **install_certs_macos.sh** (full trust-store PEM export, or use an existing PEM):
 
-- With **-ExtractPath:** exports **all certificates** from Windows trust stores into **package-route.pem** per user under each profile (`~/<ExtractPath>/package-route.pem`). Stores exported: **Trusted Root** (`LocalMachine\Root`, `CurrentUser\Root`), **Third-Party Root** (`LocalMachine\AuthRoot`), and **Intermediate** (`LocalMachine\CA`, `CurrentUser\CA`). Includes enterprise roots/intermediates (e.g. NetSkope) plus public CAs. Sets **User**-level env vars in the registry for each user. Does **not** modify System (Machine) cert env vars.
+- With **-ExtractPath:** exports **all certificates** from Windows trust stores into one shared **package-route.pem** at the absolute `<ExtractPath>\package-route.pem`. Stores exported: **Trusted Root** (`LocalMachine\Root`, `CurrentUser\Root`), **Third-Party Root** (`LocalMachine\AuthRoot`), and **Intermediate** (`LocalMachine\CA`, `CurrentUser\CA`). Includes enterprise roots/intermediates (e.g. NetSkope) plus public CAs. Sets **User**-level env vars in the registry for each user. Does **not** modify System (Machine) cert env vars.
 - With **-UseCert:** points all cert env vars at your existing PEM file (no store export, no separate bundle). Sets **Machine**-level env vars when run as admin and **removes** overlapping **User**-level cert vars so Machine settings apply (User wins over Machine on Windows).
 
 **Env vars set (same PEM path for all packages in each mode):**
@@ -731,7 +731,7 @@ Clears Docker Hub credentials for the current PowerShell user. When running as `
 Run from a directory that contains the script (or use full path):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File install_certs_windows.ps1 -Package all -ExtractPath certs\jfrog
+powershell -ExecutionPolicy Bypass -File install_certs_windows.ps1 -Package all -ExtractPath C:\ProgramData\package-route
 # Or use an existing PEM:
 powershell -ExecutionPolicy Bypass -File install_certs_windows.ps1 -Package all -UseCert C:\path\to\ca.pem
 ```
@@ -739,8 +739,8 @@ powershell -ExecutionPolicy Bypass -File install_certs_windows.ps1 -Package all 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `-Package` | No (default: **all**) | `npm`, `python`, `huggingface`, `ruby`, or `all` (all = npm + Python TLS + Ruby + Hugging Face Hub). |
-| `-ExtractPath` | Yes* | Directory under each user's profile for **package-route.pem** (rooted paths are normalized to a folder under the profile, same idea as macOS). Full trust-store export. Cannot be used with `-UseCert`. |
-| `-UseCert` | Yes* | Path to an existing PEM file. Cannot be used with `-ExtractPath`. |
+| `-ExtractPath` | Yes* | **Absolute** directory (drive-letter or UNC) for **package-route.pem**, shared by all users; relative paths are rejected. Full trust-store export. Cannot be used with `-UseCert`. |
+| `-UseCert` | Yes* | **Absolute** path to an existing PEM file. Cannot be used with `-ExtractPath`. |
 
 \* Use **either** `-ExtractPath` **or** `-UseCert` (exactly one).
 
@@ -749,7 +749,7 @@ powershell -ExecutionPolicy Bypass -File install_certs_windows.ps1 -Package all 
 **Extract trust store and configure all users (run as admin):**
 
 ```powershell
-.\install_certs_windows.ps1 -Package all -ExtractPath certs\jfrog
+.\install_certs_windows.ps1 -Package all -ExtractPath C:\ProgramData\package-route
 ```
 
 **Use an existing PEM (Machine-level env; User-level cert vars are removed):**
@@ -761,7 +761,7 @@ powershell -ExecutionPolicy Bypass -File install_certs_windows.ps1 -Package all 
 **Only npm:**
 
 ```powershell
-.\install_certs_windows.ps1 -Package npm -ExtractPath certs\jfrog
+.\install_certs_windows.ps1 -Package npm -ExtractPath C:\ProgramData\package-route
 ```
 
 ### Summary (Windows)
@@ -790,7 +790,7 @@ After install, verify with **validate_install_windows.ps1 -ExpectedSubject** (se
 
 **Exit code:** 0 if all checks passed, 1 if any check failed.
 
-Use a substring from your CA subject as `<ca-subject-pattern>` (find it with `openssl x509 -in <pem> -noout -subject`).
+Use a substring of your CA subject as `<ca-subject-pattern>`: everything after the `=` in the output of `openssl x509 -in <pem> -noout -subject` (e.g. for `subject=C=US, O=Example Corp, CN=Example Root CA` use `O=Example Corp`, or the whole `C=US, O=Example Corp, CN=Example Root CA`). A leading `subject=` / `Subject = ` is also accepted and stripped, whitespace around `=` is ignored, and matching is a case-insensitive literal substring (not a regex).
 
 ```powershell
 # After install: validate current user's env and cert path(s)

@@ -25,7 +25,7 @@ Usage:
   sudo $0 --use-cert <path> [--cert-name <name>]
 
 Options:
-  --use-cert <path>   Path to an existing PEM/CRT certificate file (required).
+  --use-cert <path>   Absolute path to an existing PEM/CRT certificate file (required).
   --cert-name <name>  Base name for the installed anchor file
                       (default: ${DEFAULT_CERT_BASENAME}).
   -h, --help          Show this help.
@@ -70,6 +70,10 @@ parse_args() {
     if [[ -z "$USE_CERT" ]]; then
         echo "Error: --use-cert is required." >&2
         usage >&2
+        exit 1
+    fi
+    if [[ "$USE_CERT" != /* ]]; then
+        echo "Error: --use-cert must be an absolute path (got: $USE_CERT)." >&2
         exit 1
     fi
     if [[ ! -f "$USE_CERT" ]]; then
